@@ -3,7 +3,7 @@ import mne
 import numpy as np
 import pandas as pd
 import xgboost as xgb
-from scipy.signal import butter, filtfilt, welch
+from scipy.signal import butter, coherence, filtfilt, welch
 
 ML_DIR = Path(__file__).parent
 MODEL_PATH = ML_DIR / "xgb_eeg_model.json"
@@ -28,6 +28,20 @@ BANDS = {
     "beta": (13, 30),
     "gamma": (30, 45),
 }
+
+# Standard 10-20 homologous inter-hemispheric channel pairs (Left, Right)
+INTERHEMISPHERIC_PAIRS = [
+    ("FP1", "FP2"),
+    ("F3", "F4"),
+    ("F7", "F8"),
+    ("C3", "C4"),
+    ("T3", "T4"),
+    ("T7", "T8"),
+    ("P3", "P4"),
+    ("T5", "T6"),
+    ("P7", "P8"),
+    ("O1", "O2"),
+]
 
 _model = None
 
@@ -149,7 +163,73 @@ def extract_frontal_alpha_asymmetry(psd: np.ndarray, freqs: np.ndarray, ch_names
     }
 
 
-def extract_band_powers(file_path: str) -> tuple[dict, dict, dict, dict]:
+def extract_spectral_coherence(data: np.ndarray, sfreq: float, ch_names: list[str]) -> dict:
+    """
+    US-25: Calculate magnitude-squared spectral coherence Cxy(f) between
+    left and right brain hemisphere electrode pairs across all frequency bands.
+    """
+    ch_map = {_normalize_ch_name(ch): idx for idx, ch in enumerate(ch_names)}
+    matched_pairs = []
+
+    for left_ch, right_ch in INTERHEMISPHERIC_PAIRS:
+        if left_ch in ch_map and right_ch in ch_map:
+            matched_pairs.append((left_ch, right_ch, ch_map[left_ch], ch_map[right_ch]))
+
+    # Fallback if standard 10-20 names are absent: pair first half with second half
+    if not matched_pairs and data.shape[0] >= 2:
+        half = data.shape[0] // 2
+        for i in range(half):
+            matched_pairs.append((ch_names[i], ch_names[i + half], i, i + half))
+
+    nperseg = min(int(sfreq * 2), data.shape[1])
+    band_values = {band: [] for band in BANDS}
+    pair_matrix = {}
+
+    for left_name, right_name, idx_l, idx_r in matched_pairs:
+        freqs, cxy = coherence(data[idx_l], data[idx_r], fs=sfreq, nperseg=nperseg)
+        cxy = np.nan_to_num(cxy, nan=0.0, posinf=0.0, neginf=0.0)
+        pair_key = f"{left_name}_{right_name}"
+        pair_matrix[pair_key] = {}
+
+        for band_name, (low, high) in BANDS.items():
+            mask = (freqs >= low) & (freqs <= high)
+            if np.any(mask):
+                val = float(np.mean(cxy[mask]))
+            else:
+                val = 0.0
+            band_values[band_name].append(val)
+            pair_matrix[pair_key][band_name] = round(val, 4)
+
+    band_means = {}
+    all_band_scores = []
+    for band_name in BANDS:
+        vals = band_values[band_name]
+        mean_val = round(float(np.mean(vals)), 4) if vals else None
+        band_means[band_name] = mean_val
+        if mean_val is not None:
+            all_band_scores.append(mean_val)
+
+    overall_coherence = round(float(np.mean(all_band_scores)), 4) if all_band_scores else None
+    if overall_coherence is None:
+        interpretation = "Insufficient channel pairs for coherence calculation"
+    elif overall_coherence < 0.35:
+        interpretation = "Low Inter-Hemispheric Connectivity (Potential disruption)"
+    elif overall_coherence < 0.65:
+        interpretation = "Moderate Inter-Hemispheric Synchronization"
+    else:
+        interpretation = "Strong Inter-Hemispheric Synchronization"
+
+    return {
+        "pair_count": len(matched_pairs),
+        "pairs": [f"{l}-{r}" for l, r, _, _ in matched_pairs],
+        "bands": band_means,
+        "overall_coherence": overall_coherence,
+        "interpretation": interpretation,
+        "matrix": pair_matrix,
+    }
+
+
+def extract_band_powers(file_path: str) -> tuple[dict, dict, dict, dict, dict]:
     raw = mne.io.read_raw_edf(file_path, preload=True, verbose=False)
     raw.resample(256, verbose=False)
     raw.filter(0.5, 45.0, fir_design="firwin", verbose=False)
@@ -179,12 +259,15 @@ def extract_band_powers(file_path: str) -> tuple[dict, dict, dict, dict]:
     # US-24: Frontal Alpha Asymmetry
     faa_features = extract_frontal_alpha_asymmetry(psd, freqs, ch_names)
 
-    return psd_features, de_features, hjorth_features, faa_features
+    # US-25: Inter-Hemispheric Spectral Coherence
+    coherence_features = extract_spectral_coherence(data, sfreq, ch_names)
+
+    return psd_features, de_features, hjorth_features, faa_features, coherence_features
 
 
 def predict_eeg_file(file_path: str) -> dict:
     model = _load_model()
-    psd_feats, de_feats, hjorth_feats, faa_feats = extract_band_powers(file_path)
+    psd_feats, de_feats, hjorth_feats, faa_feats, coherence_feats = extract_band_powers(file_path)
 
     # Existing XGBoost model uses strictly the 10 PSD features
     X = pd.DataFrame([psd_feats])[FEATURE_NAMES]
@@ -203,4 +286,5 @@ def predict_eeg_file(file_path: str) -> dict:
         "differential_entropy": de_feats,
         "hjorth_parameters": hjorth_feats,
         "frontal_alpha_asymmetry": faa_feats,
+        "spectral_coherence": coherence_feats,
     }

@@ -48,6 +48,7 @@ function MLPredictionPanel({ recordId }) {
   const deFeatures = screening?.differential_entropy;
   const hjorth = screening?.hjorth_parameters;
   const faa = screening?.frontal_alpha_asymmetry;
+  const coherence = screening?.spectral_coherence;
 
   return (
     <div
@@ -70,10 +71,10 @@ function MLPredictionPanel({ recordId }) {
       >
         <div>
           <h3 style={{ margin: 0, color: "#0f172a", fontSize: "18px" }}>
-            ML Screening & MDD Prediction (US-21+ to US-24)
+            ML Screening & MDD Prediction (US-21+ to US-25)
           </h3>
           <p style={{ margin: "4px 0 0", color: "#64748b", fontSize: "13px" }}>
-            XGBoost classifier with Band Powers, Differential Entropy, Hjorth Parameters & Frontal Alpha Asymmetry • Selected Record ID:{" "}
+            XGBoost classifier with Band Powers, Differential Entropy, Hjorth Parameters, FAA & Spectral Coherence • Selected Record ID:{" "}
             <strong>{recordId || "None"}</strong>
           </p>
         </div>
@@ -667,6 +668,102 @@ function MLPredictionPanel({ recordId }) {
                 style={{ marginTop: "8px", fontSize: "12px", color: "#475569" }}
               >
                 <strong>Interpretation:</strong> {faa.interpretation}
+              </div>
+            </div>
+          )}
+
+          {/* US-25: Inter-Hemispheric Spectral Coherence Section */}
+          {coherence && (
+            <div
+              style={{
+                marginTop: "16px",
+                paddingTop: "14px",
+                borderTop: "1px solid #e2e8f0",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "8px",
+                  marginBottom: "10px",
+                }}
+              >
+                <h4 style={{ margin: 0, fontSize: "15px", color: "#0f172a" }}>
+                  Inter-Hemispheric Spectral Coherence (US-25)
+                </h4>
+                <span
+                  style={{
+                    fontSize: "11px",
+                    fontWeight: "600",
+                    color: "#9a3412",
+                    background: "#ffedd5",
+                    padding: "3px 10px",
+                    borderRadius: "999px",
+                  }}
+                >
+                  {coherence.pair_count} Hemisphere Pairs • Overall:{" "}
+                  {coherence.overall_coherence ?? "N/A"}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+                  gap: "10px",
+                }}
+              >
+                {BAND_LABELS.map((band) => {
+                  const val = coherence.bands?.[band.key];
+                  return (
+                    <div
+                      key={band.key}
+                      style={{
+                        background: "#fff7ed",
+                        border: "1px solid #fed7aa",
+                        borderRadius: "8px",
+                        padding: "10px 12px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: "12px",
+                          fontWeight: "700",
+                          color: "#7c2d12",
+                        }}
+                      >
+                        {band.name}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: "11px",
+                          color: "#9a3412",
+                          marginBottom: "6px",
+                        }}
+                      >
+                        {band.range}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: "15px",
+                          fontWeight: "700",
+                          color: "#c2410c",
+                        }}
+                      >
+                        {val !== null && val !== undefined ? val : "—"}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div
+                style={{ marginTop: "8px", fontSize: "12px", color: "#475569" }}
+              >
+                <strong>Connectivity Status:</strong> {coherence.interpretation}
               </div>
             </div>
           )}
