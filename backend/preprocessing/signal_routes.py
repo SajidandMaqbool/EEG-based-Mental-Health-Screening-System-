@@ -13,6 +13,8 @@ router = APIRouter(
     tags=["Signal Preprocessing & Noise Filtering (US-16 to US-20)"],
 )
 
+EEG_UPLOAD_DIR = Path("uploads/eeg_anonymized")
+
 
 def _get_record_or_404(record_id: int, db: Session) -> EEGRecord:
     record = db.query(EEGRecord).filter(EEGRecord.id == record_id).first()
@@ -35,17 +37,25 @@ def run_full_preprocessing_pipeline(
     256 Hz resampling, 0.5-45 Hz bandpass, 50 Hz notch filter, bad-channel interpolation, and ICA.
     """
     record = _get_record_or_404(record_id, db)
-    if not record.file_path or not Path(record.file_path).exists():
+
+    if not record.sanitized_filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Original EEG file not found on disk.",
+            detail="No EEG file associated with this record.",
+        )
+
+    file_path = EEG_UPLOAD_DIR / Path(record.sanitized_filename).name
+    if not file_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Original EEG file not found on disk: {file_path}",
         )
 
     output_stem = Path(record.sanitized_filename).stem
-    result = preprocess_eeg_file(record.file_path, output_stem)
+    result = preprocess_eeg_file(str(file_path), output_stem)
     return {
         "record_id": record_id,
-        "subject_code": record.subject_code,
+        "subject_code": record.subject_id,
         "pipeline_status": "completed",
         "details": result,
     }
