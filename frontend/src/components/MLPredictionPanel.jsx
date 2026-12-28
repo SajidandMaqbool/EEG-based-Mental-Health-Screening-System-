@@ -1,6 +1,14 @@
 import { useState } from "react";
 import API from "../api";
 
+const BAND_LABELS = [
+  { key: "delta", name: "Delta", range: "0.5–4 Hz" },
+  { key: "theta", name: "Theta", range: "4–8 Hz" },
+  { key: "alpha", name: "Alpha", range: "8–13 Hz" },
+  { key: "beta", name: "Beta", range: "13–30 Hz" },
+  { key: "gamma", name: "Gamma", range: "30–45 Hz" },
+];
+
 function MLPredictionPanel({ recordId }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
@@ -29,6 +37,7 @@ function MLPredictionPanel({ recordId }) {
 
   const screening = result?.screening_result;
   const isMDD = screening?.prediction === 1;
+  const deFeatures = screening?.differential_entropy;
 
   return (
     <div
@@ -51,10 +60,10 @@ function MLPredictionPanel({ recordId }) {
       >
         <div>
           <h3 style={{ margin: 0, color: "#0f172a", fontSize: "18px" }}>
-            ML Screening & MDD Prediction (US-21+)
+            ML Screening & MDD Prediction (US-21+ & US-22)
           </h3>
           <p style={{ margin: "4px 0 0", color: "#64748b", fontSize: "13px" }}>
-            XGBoost classifier trained on EEG band powers (Delta, Theta, Alpha, Beta, Gamma) • Selected Record ID:{" "}
+            XGBoost classifier trained on EEG band powers & Differential Entropy (Delta, Theta, Alpha, Beta, Gamma) • Selected Record ID:{" "}
             <strong>{recordId || "None"}</strong>
           </p>
         </div>
@@ -160,6 +169,72 @@ function MLPredictionPanel({ recordId }) {
               </div>
             </div>
           </div>
+
+          {/* US-22: Differential Entropy Section */}
+          {deFeatures && (
+            <div
+              style={{
+                marginTop: "16px",
+                paddingTop: "14px",
+                borderTop: "1px solid #e2e8f0",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+                <h4 style={{ margin: 0, fontSize: "15px", color: "#0f172a" }}>
+                  Differential Entropy (DE) by Frequency Band (US-22)
+                </h4>
+                <span
+                  style={{
+                    fontSize: "11px",
+                    fontWeight: "600",
+                    color: "#0369a1",
+                    background: "#e0f2fe",
+                    padding: "3px 10px",
+                    borderRadius: "999px",
+                  }}
+                >
+                  DE = ½ ln(2πeσ²)
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+                  gap: "10px",
+                }}
+              >
+                {BAND_LABELS.map((band) => {
+                  const meanVal = deFeatures[`${band.key}_de_mean`];
+                  const stdVal = deFeatures[`${band.key}_de_std`];
+                  return (
+                    <div
+                      key={band.key}
+                      style={{
+                        background: "#f8fafc",
+                        border: "1px solid #e2e8f0",
+                        borderRadius: "8px",
+                        padding: "10px 12px",
+                      }}
+                    >
+                      <div style={{ fontSize: "12px", fontWeight: "700", color: "#334155" }}>
+                        {band.name}
+                      </div>
+                      <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px" }}>
+                        {band.range}
+                      </div>
+                      <div style={{ fontSize: "15px", fontWeight: "700", color: "#0284c7" }}>
+                        {meanVal !== undefined ? meanVal : "—"}
+                      </div>
+                      <div style={{ fontSize: "11px", color: "#475569", marginTop: "2px" }}>
+                        std: {stdVal !== undefined ? stdVal : "—"}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
