@@ -59,14 +59,47 @@ def extract_differential_entropy(data: np.ndarray, sfreq: float) -> dict:
     for band_name, (low, high) in BANDS.items():
         band_signal = _bandpass_filter(data, low, high, sfreq)
         variance = np.var(band_signal, axis=1)
-        # Avoid log(0) with small epsilon
         de_per_channel = 0.5 * np.log(2 * np.pi * np.e * np.maximum(variance, 1e-12))
         de_features[f"{band_name}_de_mean"] = round(float(np.mean(de_per_channel)), 4)
         de_features[f"{band_name}_de_std"] = round(float(np.std(de_per_channel)), 4)
     return de_features
 
 
-def extract_band_powers(file_path: str) -> tuple[dict, dict]:
+def extract_hjorth_parameters(data: np.ndarray) -> dict:
+    """
+    US-23: Extract time-domain Hjorth Parameters (Activity, Mobility, Complexity)
+    for every EEG channel.
+    """
+    eps = 1e-12
+    # First and second derivatives along time axis
+    diff1 = np.diff(data, axis=1)
+    diff2 = np.diff(diff1, axis=1)
+
+    var_zero = np.maximum(np.var(data, axis=1), eps)
+    var_d1 = np.maximum(np.var(diff1, axis=1), eps)
+    var_d2 = np.maximum(np.var(diff2, axis=1), eps)
+
+    activity = var_zero
+    mobility = np.sqrt(var_d1 / var_zero)
+    complexity = np.sqrt(var_d2 / var_d1) / np.maximum(mobility, eps)
+
+    return {
+        "activity_mean": float(np.mean(activity)),
+        "activity_std": float(np.std(activity)),
+        "mobility_mean": round(float(np.mean(mobility)), 4),
+        "mobility_std": round(float(np.std(mobility)), 4),
+        "complexity_mean": round(float(np.mean(complexity)), 4),
+        "complexity_std": round(float(np.std(complexity)), 4),
+        "channel_count": int(data.shape[0]),
+        "per_channel": {
+            "activity": [float(v) for v in activity],
+            "mobility": [round(float(v), 4) for v in mobility],
+            "complexity": [round(float(v), 4) for v in complexity],
+        },
+    }
+
+
+def extract_band_powers(file_path: str) -> tuple[dict, dict, dict]:
     raw = mne.io.read_raw_edf(file_path, preload=True, verbose=False)
     raw.resample(256, verbose=False)
     raw.filter(0.5, 45.0, fir_design="firwin", verbose=False)
@@ -85,15 +118,18 @@ def extract_band_powers(file_path: str) -> tuple[dict, dict]:
         psd_features[f"{band_name}_mean"] = float(np.mean(band_power))
         psd_features[f"{band_name}_std"] = float(np.std(band_power))
 
-    # US-22: Differential Entropy features
+    # US-22: Differential Entropy
     de_features = extract_differential_entropy(data, sfreq)
 
-    return psd_features, de_features
+    # US-23: Hjorth Parameters
+    hjorth_features = extract_hjorth_parameters(data)
+
+    return psd_features, de_features, hjorth_features
 
 
 def predict_eeg_file(file_path: str) -> dict:
     model = _load_model()
-    psd_feats, de_feats = extract_band_powers(file_path)
+    psd_feats, de_feats, hjorth_feats = extract_band_powers(file_path)
 
     # Existing XGBoost model uses strictly the 10 PSD features
     X = pd.DataFrame([psd_feats])[FEATURE_NAMES]
@@ -110,4 +146,5 @@ def predict_eeg_file(file_path: str) -> dict:
         },
         "features": psd_feats,
         "differential_entropy": de_feats,
+        "hjorth_parameters": hjorth_feats,
     }

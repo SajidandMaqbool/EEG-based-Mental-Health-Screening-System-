@@ -9,6 +9,11 @@ const BAND_LABELS = [
   { key: "gamma", name: "Gamma", range: "30–45 Hz" },
 ];
 
+function formatActivity(val) {
+  if (val === undefined || val === null) return "—";
+  return Math.abs(val) < 0.001 ? val.toExponential(2) : val.toFixed(6);
+}
+
 function MLPredictionPanel({ recordId }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
@@ -38,6 +43,7 @@ function MLPredictionPanel({ recordId }) {
   const screening = result?.screening_result;
   const isMDD = screening?.prediction === 1;
   const deFeatures = screening?.differential_entropy;
+  const hjorth = screening?.hjorth_parameters;
 
   return (
     <div
@@ -60,10 +66,10 @@ function MLPredictionPanel({ recordId }) {
       >
         <div>
           <h3 style={{ margin: 0, color: "#0f172a", fontSize: "18px" }}>
-            ML Screening & MDD Prediction (US-21+ & US-22)
+            ML Screening & MDD Prediction (US-21+ to US-23)
           </h3>
           <p style={{ margin: "4px 0 0", color: "#64748b", fontSize: "13px" }}>
-            XGBoost classifier trained on EEG band powers & Differential Entropy (Delta, Theta, Alpha, Beta, Gamma) • Selected Record ID:{" "}
+            XGBoost classifier with Band Powers, Differential Entropy & Hjorth Parameters • Selected Record ID:{" "}
             <strong>{recordId || "None"}</strong>
           </p>
         </div>
@@ -232,6 +238,76 @@ function MLPredictionPanel({ recordId }) {
                     </div>
                   );
                 })}
+              </div>
+            </div>
+          )}
+
+          {/* US-23: Hjorth Parameters Section */}
+          {hjorth && (
+            <div
+              style={{
+                marginTop: "16px",
+                paddingTop: "14px",
+                borderTop: "1px solid #e2e8f0",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+                <h4 style={{ margin: 0, fontSize: "15px", color: "#0f172a" }}>
+                  Hjorth Parameters — Time-Domain Dynamics (US-23)
+                </h4>
+                <span
+                  style={{
+                    fontSize: "11px",
+                    fontWeight: "600",
+                    color: "#6d28d9",
+                    background: "#ede9fe",
+                    padding: "3px 10px",
+                    borderRadius: "999px",
+                  }}
+                >
+                  {hjorth.channel_count} Channels Analyzed
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                  gap: "10px",
+                }}
+              >
+                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "10px 12px" }}>
+                  <div style={{ fontSize: "12px", fontWeight: "700", color: "#334155" }}>Activity</div>
+                  <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px" }}>Signal Variance (V²)</div>
+                  <div style={{ fontSize: "15px", fontWeight: "700", color: "#7c3aed" }}>
+                    {formatActivity(hjorth.activity_mean)}
+                  </div>
+                  <div style={{ fontSize: "11px", color: "#475569", marginTop: "2px" }}>
+                    std: {formatActivity(hjorth.activity_std)}
+                  </div>
+                </div>
+
+                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "10px 12px" }}>
+                  <div style={{ fontSize: "12px", fontWeight: "700", color: "#334155" }}>Mobility</div>
+                  <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px" }}>Mean Frequency Estimate</div>
+                  <div style={{ fontSize: "15px", fontWeight: "700", color: "#7c3aed" }}>
+                    {hjorth.mobility_mean ?? "—"}
+                  </div>
+                  <div style={{ fontSize: "11px", color: "#475569", marginTop: "2px" }}>
+                    std: {hjorth.mobility_std ?? "—"}
+                  </div>
+                </div>
+
+                <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "10px 12px" }}>
+                  <div style={{ fontSize: "12px", fontWeight: "700", color: "#334155" }}>Complexity</div>
+                  <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px" }}>Waveform Bandwidth Ratio</div>
+                  <div style={{ fontSize: "15px", fontWeight: "700", color: "#7c3aed" }}>
+                    {hjorth.complexity_mean ?? "—"}
+                  </div>
+                  <div style={{ fontSize: "11px", color: "#475569", marginTop: "2px" }}>
+                    std: {hjorth.complexity_std ?? "—"}
+                  </div>
+                </div>
               </div>
             </div>
           )}
