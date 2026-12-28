@@ -1,6 +1,6 @@
 # MindPulse — EEG-Based Mental Health Screening System
 
-A secure, modular full-stack web application for the **MindPulse** EEG-based mental health screening platform. Built with a **FastAPI** backend and a **React** frontend, it implements authentication, role-based access control (RBAC), medical license verification with Admin approval/rejection workflows, session inactivity timeout, automated EEG PII anonymization, extended screening/verification modules (**US-07 through US-10**), enhanced EEG upload, clinical validation, batch processing, and asynchronous background processing (**US-11 through US-15**), and an automated **MNE-Python** signal preprocessing and noise filtering pipeline (**US-16 through US-20**).
+A secure, modular full-stack web application for the **MindPulse** EEG-based mental health screening platform. Built with a **FastAPI** backend and a **React** frontend, it implements authentication, role-based access control (RBAC), medical license verification with Admin approval/rejection workflows, session inactivity timeout, automated EEG PII anonymization, extended screening/verification modules (**US-07 through US-10**), enhanced EEG upload, clinical validation, batch processing, and asynchronous background processing (**US-11 through US-15**), an automated **MNE-Python** signal preprocessing and noise filtering pipeline (**US-16 through US-20**), and an **XGBoost** ML screening & **Biomarker Feature Extraction Engine** (**US-21 through US-25**).
 
 ---
 
@@ -9,7 +9,7 @@ A secure, modular full-stack web application for the **MindPulse** EEG-based men
 - **Sajid Maqbool Ahmed** — Full-Stack Development (Backend & Frontend — **US-01, US-02, US-04, US-05, US-06**): Authentication, medical license upload & admin verification workflows, RBAC, 15-minute session inactivity timeout, and EEG file upload with PII anonymization (`SUBJ-XXXX`).
 - **Ehtisham Ishaq** — Full-Stack Development, Testing & Verification (**US-07 through US-10** & Environment/Integration Setup): Extended application workflows, end-to-end local full-stack deployment and testing (FastAPI + React/Vite), verification of **US-07 through US-10**, and Git/GitHub version control integration.
 - **Muhammad Waqas** — Full-Stack Development & Signal Pipeline (**US-11 through US-15**): Drag-and-drop EEG upload with real-time progress tracking, clinical header integrity & channel validation, flat-line signal detection, batch multi-file upload with partial-success reporting, and asynchronous background processing with live status polling.
-- **Maryam Tariq** — Full-Stack Development & Signal Preprocessing Pipeline (**US-16 through US-20**): MNE-Python based EEG preprocessing pipeline (`signal_pipeline.py`), dedicated FastAPI preprocessing routes (`signal_routes.py`), and the interactive React `SignalPreprocessingPanel` integrated into the main Dashboard with record selection and pipeline execution controls.
+- **Maryam Tariq** — Full-Stack Development, Signal Preprocessing & Biomarker Feature Extraction Engine (**US-16 through US-25**): MNE-Python based EEG preprocessing pipeline (`signal_pipeline.py`), dedicated FastAPI preprocessing routes (`signal_routes.py`), XGBoost ML MDD prediction & clinical biomarker extraction engine (`backend/ml/predictor.py` covering Differential Entropy, Hjorth Parameters, Frontal Alpha Asymmetry, and Inter-Hemispheric Spectral Coherence), and interactive React UI panels (`SignalPreprocessingPanel` and `MLPredictionPanel`) integrated into the main Dashboard.
 
 ---
 
@@ -42,13 +42,20 @@ A secure, modular full-stack web application for the **MindPulse** EEG-based men
 - **US-19 (ICA Artifact Removal):** Separates eye-blink and jaw-muscle artifacts using Independent Component Analysis.
 - **US-20 (Bad Channel Interpolation):** Statistical variance detection and spherical spline reconstruction for noisy/faulty channels.
 
+### ML Screening & Biomarker Feature Extraction Engine (US-21 – US-25 — Maryam Tariq)
+- **US-21 (XGBoost MDD Prediction):** Automated screening classification using an XGBoost model trained on 10 EEG Power Spectral Density (PSD) features across Delta, Theta, Alpha, Beta, and Gamma bands, returning predicted risk label (`Healthy Control` / `MDD (Depression Risk)`), confidence percentage, and class probabilities.
+- **US-22 (Differential Entropy — DE):** Sub-band complexity extraction across five frequency bands (Delta 0.5–4 Hz, Theta 4–8 Hz, Alpha 8–13 Hz, Beta 13–30 Hz, Gamma 30–45 Hz) using the Gaussian assumption $DE = \frac{1}{2} \ln(2 \pi e \sigma^2)$, displaying mean and standard deviation cards in `MLPredictionPanel`.
+- **US-23 (Hjorth Parameters):** Time-domain waveform dynamics calculation (`Activity`, `Mobility`, and `Complexity`) across every EEG channel using first and second signal derivatives, with per-channel arrays and summary metrics rendered in the dashboard.
+- **US-24 (Frontal Alpha Asymmetry — FAA):** Automatic clinical biomarker calculation comparing left-vs-right frontal electrode pairs (`F3/F4` and `F7/F8`) in the Alpha band (8–13 Hz) via $FAA = \ln(P_{\alpha,\text{Right}}) - \ln(P_{\alpha,\text{Left}})$, including a mean FAA index and clinical risk interpretation.
+- **US-25 (Inter-Hemispheric Spectral Coherence):** Functional connectivity analysis computing magnitude-squared spectral coherence $C_{xy}(f) = \frac{\vert{}P_{xy}(f)\vert{}^2}{P_{xx}(f) \cdot P_{yy}(f)}$ between homologous left/right brain hemisphere electrode pairs across all five frequency bands, returning an inter-hemispheric coherence matrix, overall connectivity score, and status interpretation.
+
 ---
 
 ## Role-Based Dashboards (Frontend)
 
-- **Clinician Dashboard:** Upload medical licenses (US-02), create anonymous patient profiles (US-07), upload single or batch EEG files via drag-and-drop with live progress (US-06, US-11, US-14), track background processing status badges via auto-polling (US-15), run the signal preprocessing pipeline (US-16 – US-20), view/filter personal anonymized EEG records (US-08), inspect longitudinal timelines (US-09), archive/delete records (US-10), and track license verification via a dynamic status banner (`Pending`, `Approved`, `Rejected`).
-- **Admin Dashboard:** View all registered users and manage clinician license verification (US-04) with one-click **Approve / Reject** actions, color-coded status badges, and final-state button locking, alongside full visibility into EEG screenings, background job states, and signal preprocessing controls (US-16 – US-20).
-- **Researcher Dashboard:** Read-only access to view anonymized EEG records (`SUBJ-XXXX`), filter screenings, track background processing statuses, inspect longitudinal timelines, and run/review signal preprocessing (US-16 – US-20).
+- **Clinician Dashboard:** Upload medical licenses (US-02), create anonymous patient profiles (US-07), upload single or batch EEG files via drag-and-drop with live progress (US-06, US-11, US-14), track background processing status badges via auto-polling (US-15), run the signal preprocessing pipeline (US-16 – US-20), run ML MDD screening & view biomarker metrics (US-21 – US-25), view/filter personal anonymized EEG records (US-08), inspect longitudinal timelines (US-09), archive/delete records (US-10), and track license verification via a dynamic status banner (`Pending`, `Approved`, `Rejected`).
+- **Admin Dashboard:** View all registered users and manage clinician license verification (US-04) with one-click **Approve / Reject** actions, color-coded status badges, and final-state button locking, alongside full visibility into EEG screenings, background job states, signal preprocessing controls (US-16 – US-20), and ML screening/biomarker panels (US-21 – US-25).
+- **Researcher Dashboard:** Read-only access to view anonymized EEG records (`SUBJ-XXXX`), filter screenings, track background processing statuses, inspect longitudinal timelines, run/review signal preprocessing (US-16 – US-20), and execute ML screening & biomarker extraction analytics (US-21 – US-25).
 
 ---
 
@@ -77,6 +84,10 @@ EEG-based-Mental-Health-Screening-System-/
 │   │   ├── __init__.py
 │   │   ├── auth_routes.py      # Register, Login, License Upload, Profile & Admin RBAC/Verify
 │   │   └── security.py         # Hashing, JWT creation/verification, RBAC & timeout
+│   ├── ml/
+│   │   ├── __init__.py
+│   │   ├── predictor.py        # XGBoost inference & biomarker engine (US-21 to US-25)
+│   │   └── xgb_eeg_model.json  # Trained XGBoost model (10 PSD features)
 │   ├── preprocessing/
 │   │   ├── __init__.py
 │   │   ├── eeg_routes.py       # Single/Batch EEG upload, PII anonymization, US-15 async queue & status
@@ -86,15 +97,16 @@ EEG-based-Mental-Health-Screening-System-/
 │   ├── __init__.py
 │   ├── database.py             # SQLAlchemy engine & session setup
 │   ├── models.py               # User, SubjectProfile, EEGRecord (with processing_status), and AuditLog tables
-│   └── main.py                 # FastAPI app entry point (plus US-07 – US-20 routes/modules)
+│   └── main.py                 # FastAPI app entry point (plus US-07 – US-25 routes/modules)
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
-│   │   │   └── SignalPreprocessingPanel.jsx # US-16 to US-20 preprocessing UI panel
+│   │   │   ├── SignalPreprocessingPanel.jsx # US-16 to US-20 preprocessing UI panel
+│   │   │   └── MLPredictionPanel.jsx        # US-21 to US-25 ML prediction & biomarker UI panel
 │   │   ├── pages/
 │   │   │   ├── Login.jsx
 │   │   │   ├── Register.jsx
-│   │   │   └── Dashboard.jsx   # Role-based dashboards, drag-and-drop batch upload, US-15 polling & US-16–20 panel
+│   │   │   └── Dashboard.jsx   # Role-based dashboards, drag-and-drop batch upload, US-15 polling & US-16–25 panels
 │   │   ├── api.js              # Axios instance with JWT interceptor
 │   │   └── App.jsx             # App routes
 │   └── package.json
