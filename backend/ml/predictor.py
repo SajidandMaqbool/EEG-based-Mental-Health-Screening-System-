@@ -50,6 +50,14 @@ def _bandpass_filter(data: np.ndarray, low: float, high: float, sfreq: float, or
     return filtfilt(b, a, data, axis=-1)
 
 
+def _normalize_ch_name(name: str) -> str:
+    """Clean channel names like 'EEG F3-LE' or 'F3-REF' -> 'F3'."""
+    cleaned = name.upper().replace("EEG", "").strip()
+    if "-" in cleaned:
+        cleaned = cleaned.split("-")[0].strip()
+    return cleaned
+
+
 def extract_differential_entropy(data: np.ndarray, sfreq: float) -> dict:
     """
     US-22: Calculate Differential Entropy (DE) for each frequency sub-band
@@ -71,7 +79,6 @@ def extract_hjorth_parameters(data: np.ndarray) -> dict:
     for every EEG channel.
     """
     eps = 1e-12
-    # First and second derivatives along time axis
     diff1 = np.diff(data, axis=1)
     diff2 = np.diff(diff1, axis=1)
 
@@ -99,7 +106,50 @@ def extract_hjorth_parameters(data: np.ndarray) -> dict:
     }
 
 
-def extract_band_powers(file_path: str) -> tuple[dict, dict, dict]:
+def extract_frontal_alpha_asymmetry(psd: np.ndarray, freqs: np.ndarray, ch_names: list[str]) -> dict:
+    """
+    US-24: Calculate Frontal Alpha Asymmetry (FAA) for F3/F4 and F7/F8 pairs:
+    FAA = ln(Right_Alpha_Power) - ln(Left_Alpha_Power)
+    """
+    eps = 1e-12
+    alpha_mask = (freqs >= 8.0) & (freqs <= 13.0)
+    alpha_power = np.mean(psd[:, alpha_mask], axis=1)
+
+    ch_map = {_normalize_ch_name(ch): idx for idx, ch in enumerate(ch_names)}
+
+    pairs = [("F3", "F4"), ("F7", "F8")]
+    pair_scores = {}
+    valid_scores = []
+
+    for left_ch, right_ch in pairs:
+        if left_ch in ch_map and right_ch in ch_map:
+            p_left = max(float(alpha_power[ch_map[left_ch]]), eps)
+            p_right = max(float(alpha_power[ch_map[right_ch]]), eps)
+            faa_val = float(np.log(p_right) - np.log(p_left))
+            pair_scores[f"{left_ch}_{right_ch}"] = round(faa_val, 4)
+            valid_scores.append(faa_val)
+        else:
+            pair_scores[f"{left_ch}_{right_ch}"] = None
+
+    mean_faa = round(float(np.mean(valid_scores)), 4) if valid_scores else None
+    if mean_faa is None:
+        interpretation = "Frontal electrode pairs (F3/F4, F7/F8) not found"
+    elif mean_faa < -0.05:
+        interpretation = "Negative Asymmetry (Left frontal hypoactivity risk)"
+    elif mean_faa > 0.05:
+        interpretation = "Positive Asymmetry (Higher right frontal alpha)"
+    else:
+        interpretation = "Balanced Frontal Alpha Activity"
+
+    return {
+        "F3_F4": pair_scores["F3_F4"],
+        "F7_F8": pair_scores["F7_F8"],
+        "mean_faa": mean_faa,
+        "interpretation": interpretation,
+    }
+
+
+def extract_band_powers(file_path: str) -> tuple[dict, dict, dict, dict]:
     raw = mne.io.read_raw_edf(file_path, preload=True, verbose=False)
     raw.resample(256, verbose=False)
     raw.filter(0.5, 45.0, fir_design="firwin", verbose=False)
@@ -107,6 +157,8 @@ def extract_band_powers(file_path: str) -> tuple[dict, dict, dict]:
 
     data = raw.get_data()
     sfreq = raw.info["sfreq"]
+    ch_names = raw.ch_names
+
     freqs, psd = welch(
         data, fs=sfreq, nperseg=min(int(sfreq * 2), data.shape[1]), axis=-1
     )
@@ -124,12 +176,15 @@ def extract_band_powers(file_path: str) -> tuple[dict, dict, dict]:
     # US-23: Hjorth Parameters
     hjorth_features = extract_hjorth_parameters(data)
 
-    return psd_features, de_features, hjorth_features
+    # US-24: Frontal Alpha Asymmetry
+    faa_features = extract_frontal_alpha_asymmetry(psd, freqs, ch_names)
+
+    return psd_features, de_features, hjorth_features, faa_features
 
 
 def predict_eeg_file(file_path: str) -> dict:
     model = _load_model()
-    psd_feats, de_feats, hjorth_feats = extract_band_powers(file_path)
+    psd_feats, de_feats, hjorth_feats, faa_feats = extract_band_powers(file_path)
 
     # Existing XGBoost model uses strictly the 10 PSD features
     X = pd.DataFrame([psd_feats])[FEATURE_NAMES]
@@ -147,4 +202,5 @@ def predict_eeg_file(file_path: str) -> dict:
         "features": psd_feats,
         "differential_entropy": de_feats,
         "hjorth_parameters": hjorth_feats,
+        "frontal_alpha_asymmetry": faa_feats,
     }
