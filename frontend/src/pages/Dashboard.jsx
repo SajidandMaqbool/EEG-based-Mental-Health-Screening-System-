@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import SignalPreprocessingPanel from "../components/SignalPreprocessingPanel";
+import MLPredictionPanel from "../components/MLPredictionPanel";
 import API from "../api";
 
 function Dashboard() {
@@ -1350,6 +1351,7 @@ function Dashboard() {
             recordId={selectedRecordId}
             token={localStorage.getItem("mindpulse_token")}
           />
+          <MLPredictionPanel recordId={selectedRecordId} />
         </div>
       )}
     </div>

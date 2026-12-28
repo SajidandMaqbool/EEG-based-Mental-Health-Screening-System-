@@ -4,13 +4,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.auth.auth_routes import router as auth_router
 from backend.database import Base, engine
 from backend.preprocessing.eeg_routes import router as eeg_router
+from backend.preprocessing.signal_routes import router as signal_router
+from backend.ml.ml_routes import router as ml_router
 
 # Automatically create database tables on startup
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
     title="MindPulse - EEG Mental Health Screening API",
-    description="Backend API covering Auth, License Upload, RBAC, Session Timeout, and EEG Anonymization (US-01, US-02, US-04, US-05, US-06).",
+    description="Backend API covering Auth, License Upload, RBAC, Session Timeout, EEG Anonymization, Signal Preprocessing, and ML Screening (US-01 to US-21+).",
     version="1.0.0",
 )
 
@@ -26,8 +28,8 @@ app.add_middleware(
 # Register Routers
 app.include_router(auth_router)
 app.include_router(eeg_router)
-from backend.preprocessing.signal_routes import router as signal_router
 app.include_router(signal_router)
+app.include_router(ml_router)
 
 
 @app.get("/", tags=["Health Check"])
