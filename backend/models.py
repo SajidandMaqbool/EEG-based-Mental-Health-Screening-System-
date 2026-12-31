@@ -1,5 +1,5 @@
 ﻿from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text, Boolean, Float
+from sqlalchemy import Column, Integer, String, DateTime, Date, ForeignKey, Text, Boolean, Float
 from sqlalchemy.orm import relationship
 from backend.database import Base
 
@@ -13,9 +13,20 @@ class User(Base):
     hashed_password = Column(String(255), nullable=False)
     role = Column(String(30), nullable=False, default="clinician")  # clinician, admin, researcher
 
-    # US-02: License verification
+    # US-02 & US-04: Enhanced License Verification & Audit
     license_file_path = Column(String(255), nullable=True)
-    verification_status = Column(String(30), default="pending")  # pending, approved, rejected
+    verification_status = Column(String(30), default="pending")  # pending, approved, rejected, suspended
+    pmdc_number = Column(String(50), nullable=True, index=True)  # e.g., 12345-P
+    license_expiry_date = Column(Date, nullable=True)            # e.g., 2028-12-31
+    rejection_reason = Column(Text, nullable=True)               # Reason if admin rejects
+    verified_by = Column(Integer, ForeignKey("users.id"), nullable=True)  # Admin user ID
+    verified_at = Column(DateTime(timezone=True), nullable=True)          # Verification timestamp
+    is_suspended = Column(Boolean, default=False, nullable=False)         # Admin suspend/revoke flag
+
+    # 2FA (Email OTP) Security
+    is_2fa_enabled = Column(Boolean, default=True, nullable=False)
+    otp_code = Column(String(6), nullable=True)
+    otp_expires_at = Column(DateTime(timezone=True), nullable=True)
 
     # US-05: Session tracking
     last_active_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
@@ -23,6 +34,7 @@ class User(Base):
 
     eeg_records = relationship("EEGRecord", back_populates="owner")
     subject_profiles = relationship("SubjectProfile", back_populates="created_by_user")
+    notifications = relationship("Notification", back_populates="user", cascade="all, delete-orphan")
 
 
 class SubjectProfile(Base):
@@ -93,3 +105,18 @@ class AuditLog(Base):
     action = Column(String(100), nullable=False)
     details = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class Notification(Base):
+    """Saved notifications for Admin and Clinicians/Researchers."""
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    title = Column(String(120), nullable=False)
+    message = Column(Text, nullable=False)
+    notif_type = Column(String(30), default="info", nullable=False)  # info, success, warning, error
+    is_read = Column(Boolean, default=False, index=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+    user = relationship("User", back_populates="notifications")
