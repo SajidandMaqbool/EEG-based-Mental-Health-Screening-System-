@@ -91,9 +91,10 @@ EEG-based-Mental-Health-Screening-System-/
 │   ├── preprocessing/
 │   │   ├── __init__.py
 │   │   ├── eeg_routes.py       # Single/Batch EEG upload, PII anonymization, US-15 async queue & status
+│   │   ├── anonymizer.py       # Removes personal data from EDF/BDF headers (US-06)
+│   │   ├── signal_pipeline.py  # MNE-Python preprocessing pipeline (US-16 to US-20)
+│   │   ├── signal_routes.py    # Preprocessing API (US-16 to US-20)
 │   │   └── eeg_validator.py    # Header integrity, channel count & flat-line validation (US-12, US-13)
-│   ├── signal_pipeline.py      # MNE-Python preprocessing pipeline (US-16 to US-20)
-│   ├── signal_routes.py        # Dedicated API routes for signal preprocessing (US-16 to US-20)
 │   ├── __init__.py
 │   ├── database.py             # SQLAlchemy engine & session setup
 │   ├── models.py               # User, SubjectProfile, EEGRecord (with processing_status), and AuditLog tables
@@ -112,3 +113,29 @@ EEG-based-Mental-Health-Screening-System-/
 │   └── package.json
 ├── requirements.txt
 └── README.md
+```
+
+---
+
+## Run Locally
+
+```bash
+cp .env.example .env               # set SECRET_KEY and ADMIN_EMAILS
+pip install -r requirements.txt
+uvicorn backend.main:app --reload
+
+cd frontend
+cp .env.example .env
+npm install && npm run dev
+```
+
+- Without SMTP settings, 2FA codes are printed in the backend terminal (development only).
+- Only emails in `ADMIN_EMAILS` can register as admin.
+- Existing databases are upgraded at startup. To clean EEG files uploaded before header anonymization existed, run `python -m backend.preprocessing.anonymizer` once.
+- Tests: `pip install -r requirements-dev.txt && python -m pytest`
+
+## Known Limits
+
+- CSV/TXT files can be stored but not screened, because they have no sampling rate.
+- The XGBoost model has no recorded dataset or accuracy, and the risk cut-offs (40% and 70%) are not clinically validated.
+- The model uses filtered data without ICA, matching the original prediction code. Biomarkers use the ICA-cleaned signal.

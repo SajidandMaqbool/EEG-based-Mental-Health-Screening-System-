@@ -69,6 +69,12 @@ def _inspect_edf_bdf_header(file_path: str, ext: str) -> Dict[str, Any]:
             "error": f"Truncated or corrupted {ext.upper()} header (expected at least {expected_min_header} header bytes)."
         }
 
+    # Annotation tracks are not electrodes
+    with open(file_path, "rb") as f:
+        f.seek(256)
+        labels = [f.read(16).decode("latin-1").strip() for _ in range(num_channels)]
+    num_channels = sum("annotations" not in label.lower() and label != "Status" for label in labels)
+
     if num_data_records == 0:
         return {
             "valid": False,
@@ -180,6 +186,15 @@ def validate_eeg_file(file_path: str) -> Dict[str, Any]:
 
     if not header_check.get("valid"):
         return header_check
+
+    if not header_check["meets_min_channels"]:
+        return {
+            "valid": False,
+            "error": (
+                f"Only {header_check['channel_count']} EEG channels found. "
+                f"At least {MIN_CHANNELS_REQUIRED} are required (10-20 system)."
+            ),
+        }
 
     return {
         "valid": True,

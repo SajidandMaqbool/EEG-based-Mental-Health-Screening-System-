@@ -1,48 +1,42 @@
-import React, { useState } from "react";
-
-const API_BASE = "http://127.0.0.1:8000";
+import { useState } from "react";
+import API from "../api";
 
 const PIPELINE_STEPS = [
   {
     id: "US-16",
     title: "Resampling (256 Hz)",
     desc: "Uniform sampling rate alignment for model input",
-    endpoint: "resample",
   },
   {
     id: "US-17",
     title: "Bandpass Filter (0.5–45 Hz)",
     desc: "Eliminates slow baseline drift & high-frequency noise",
-    endpoint: "bandpass",
   },
   {
     id: "US-18",
     title: "50 Hz Notch Filter",
     desc: "Removes local Pakistan powerline electrical hum",
-    endpoint: "notch",
   },
   {
     id: "US-19",
     title: "ICA Artifact Removal",
     desc: "Separates eye-blink & jaw-muscle artifacts",
-    endpoint: "ica",
   },
   {
     id: "US-20",
     title: "Bad Channel Interpolation",
     desc: "Statistical variance detection & spherical spline reconstruction",
-    endpoint: "interpolate-bads",
   },
 ];
 
-export default function SignalPreprocessingPanel({ recordId, token }) {
+export default function SignalPreprocessingPanel({ recordId }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
 
   const handleRunFullPipeline = async () => {
     if (!recordId) {
-      setError("Pehle koi EEG record select karein.");
+      setError("Please select an EEG record first.");
       return;
     }
 
@@ -51,25 +45,10 @@ export default function SignalPreprocessingPanel({ recordId, token }) {
     setResult(null);
 
     try {
-      const res = await fetch(
-        `${API_BASE}/preprocessing/records/${recordId}/run-all`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-        }
-      );
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || "Preprocessing failed.");
-      }
-
-      setResult(data);
+      const res = await API.post(`/preprocessing/records/${recordId}/run-all`);
+      setResult(res.data);
     } catch (err) {
-      setError(err.message);
+      setError(err.response?.data?.detail || "Preprocessing failed.");
     } finally {
       setLoading(false);
     }
@@ -127,10 +106,13 @@ export default function SignalPreprocessingPanel({ recordId, token }) {
             Bad Channels Interpolated:{" "}
             {result.details?.bad_channels_interpolated?.length || 0} | ICA
             Components Removed:{" "}
-            {result.details?.ica_components_excluded ?? 0}
+            {result.details?.ica_components_excluded ?? 0} (ICA{" "}
+            {result.details?.ica_status})
           </div>
-          {result.details?.output_file && (
-            <div>Saved File: {result.details.output_file}</div>
+          {result.details?.bad_channels_unrepaired?.length > 0 && (
+            <div>
+              Could not repair: {result.details.bad_channels_unrepaired.join(", ")}
+            </div>
           )}
         </div>
       )}

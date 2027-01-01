@@ -3,7 +3,9 @@ import mne
 import numpy as np
 import pandas as pd
 import xgboost as xgb
-from scipy.signal import butter, coherence, filtfilt, welch
+from scipy.signal import butter, coherence, sosfiltfilt, welch
+
+from backend.preprocessing.signal_pipeline import clean_channel_name, read_raw, resample_and_filter
 
 ML_DIR = Path(__file__).parent
 MODEL_PATH = ML_DIR / "xgb_eeg_model.json"
@@ -60,16 +62,8 @@ def _load_model():
 
 def _bandpass_filter(data: np.ndarray, low: float, high: float, sfreq: float, order: int = 4) -> np.ndarray:
     nyq = 0.5 * sfreq
-    b, a = butter(order, [low / nyq, high / nyq], btype="band")
-    return filtfilt(b, a, data, axis=-1)
-
-
-def _normalize_ch_name(name: str) -> str:
-    """Clean channel names like 'EEG F3-LE' or 'F3-REF' -> 'F3'."""
-    cleaned = name.upper().replace("EEG", "").strip()
-    if "-" in cleaned:
-        cleaned = cleaned.split("-")[0].strip()
-    return cleaned
+    sos = butter(order, [low / nyq, high / nyq], btype="band", output="sos")
+    return sosfiltfilt(sos, data, axis=-1)
 
 
 def extract_differential_entropy(data: np.ndarray, sfreq: float) -> dict:
@@ -129,7 +123,7 @@ def extract_frontal_alpha_asymmetry(psd: np.ndarray, freqs: np.ndarray, ch_names
     alpha_mask = (freqs >= 8.0) & (freqs <= 13.0)
     alpha_power = np.mean(psd[:, alpha_mask], axis=1)
 
-    ch_map = {_normalize_ch_name(ch): idx for idx, ch in enumerate(ch_names)}
+    ch_map = {clean_channel_name(ch): idx for idx, ch in enumerate(ch_names)}
 
     pairs = [("F3", "F4"), ("F7", "F8")]
     pair_scores = {}
@@ -168,18 +162,12 @@ def extract_spectral_coherence(data: np.ndarray, sfreq: float, ch_names: list[st
     US-25: Calculate magnitude-squared spectral coherence Cxy(f) between
     left and right brain hemisphere electrode pairs across all frequency bands.
     """
-    ch_map = {_normalize_ch_name(ch): idx for idx, ch in enumerate(ch_names)}
+    ch_map = {clean_channel_name(ch): idx for idx, ch in enumerate(ch_names)}
     matched_pairs = []
 
     for left_ch, right_ch in INTERHEMISPHERIC_PAIRS:
         if left_ch in ch_map and right_ch in ch_map:
             matched_pairs.append((left_ch, right_ch, ch_map[left_ch], ch_map[right_ch]))
-
-    # Fallback if standard 10-20 names are absent: pair first half with second half
-    if not matched_pairs and data.shape[0] >= 2:
-        half = data.shape[0] // 2
-        for i in range(half):
-            matched_pairs.append((ch_names[i], ch_names[i + half], i, i + half))
 
     nperseg = min(int(sfreq * 2), data.shape[1])
     band_values = {band: [] for band in BANDS}
@@ -229,51 +217,76 @@ def extract_spectral_coherence(data: np.ndarray, sfreq: float, ch_names: list[st
     }
 
 
-def extract_band_powers(file_path: str) -> tuple[dict, dict, dict, dict, dict]:
-    raw = mne.io.read_raw_edf(file_path, preload=True, verbose=False)
-    raw.resample(256, verbose=False)
-    raw.filter(0.5, 45.0, fir_design="firwin", verbose=False)
-    raw.notch_filter(50.0, verbose=False)
+def _band_powers(psd: np.ndarray, freqs: np.ndarray) -> dict[str, np.ndarray]:
+    return {
+        band: np.mean(psd[:, (freqs >= low) & (freqs <= high)], axis=1)
+        for band, (low, high) in BANDS.items()
+    }
 
-    data = raw.get_data()
+
+def _welch(data: np.ndarray, sfreq: float) -> tuple[np.ndarray, np.ndarray]:
+    return welch(data, fs=sfreq, nperseg=min(int(sfreq * 2), data.shape[1]), axis=-1)
+
+
+def extract_model_features(file_path: str) -> dict:
+    """
+    The 10 absolute PSD features for XGBoost, in V^2/Hz.
+
+    The model was trained on filtered data WITHOUT ICA or channel repair, so its input
+    must keep exactly this recipe. Change it only together with retraining the model.
+    """
+    raw = resample_and_filter(read_raw(file_path))
+    freqs, psd = _welch(raw.get_data(), raw.info["sfreq"])
+    features = {}
+    for band, power in _band_powers(psd, freqs).items():
+        features[f"{band}_mean"] = float(np.mean(power))
+        features[f"{band}_std"] = float(np.std(power))
+    return features
+
+
+def extract_psd_table(psd: np.ndarray, freqs: np.ndarray) -> list[dict]:
+    """US-21: absolute (uV^2) and relative (%) power per band, integrated over the PSD."""
+    step = float(freqs[1] - freqs[0])
+    absolute = {
+        band: float(np.mean(np.sum(psd[:, (freqs >= low) & (freqs < high)], axis=1)) * step)
+        for band, (low, high) in BANDS.items()
+    }
+    total = max(sum(absolute.values()), 1e-12)
+    return [
+        {
+            "band": band,
+            "range_hz": f"{BANDS[band][0]}-{BANDS[band][1]}",
+            "absolute_uv2": round(power, 4),
+            "relative_percent": round(100 * power / total, 2),
+        }
+        for band, power in absolute.items()
+    ]
+
+
+def extract_biomarkers(clean_path: str) -> dict:
+    """US-21 to US-25 biomarkers from the ICA-cleaned recording, in microvolts."""
+    raw = mne.io.read_raw_fif(clean_path, preload=True, verbose=False)
+    data = raw.get_data(picks="eeg") * 1e6
     sfreq = raw.info["sfreq"]
-    ch_names = raw.ch_names
-
-    freqs, psd = welch(
-        data, fs=sfreq, nperseg=min(int(sfreq * 2), data.shape[1]), axis=-1
-    )
-
-    psd_features = {}
-    for band_name, (low, high) in BANDS.items():
-        mask = (freqs >= low) & (freqs <= high)
-        band_power = np.mean(psd[:, mask], axis=1)
-        psd_features[f"{band_name}_mean"] = float(np.mean(band_power))
-        psd_features[f"{band_name}_std"] = float(np.std(band_power))
-
-    # US-22: Differential Entropy
-    de_features = extract_differential_entropy(data, sfreq)
-
-    # US-23: Hjorth Parameters
-    hjorth_features = extract_hjorth_parameters(data)
-
-    # US-24: Frontal Alpha Asymmetry
-    faa_features = extract_frontal_alpha_asymmetry(psd, freqs, ch_names)
-
-    # US-25: Inter-Hemispheric Spectral Coherence
-    coherence_features = extract_spectral_coherence(data, sfreq, ch_names)
-
-    return psd_features, de_features, hjorth_features, faa_features, coherence_features
+    ch_names = [raw.ch_names[i] for i in mne.pick_types(raw.info, eeg=True)]
+    freqs, psd = _welch(data, sfreq)
+    hjorth = extract_hjorth_parameters(data)
+    hjorth["per_channel"]["channels"] = ch_names
+    return {
+        "psd_table": extract_psd_table(psd, freqs),
+        "differential_entropy": extract_differential_entropy(data, sfreq),
+        "hjorth_parameters": hjorth,
+        "frontal_alpha_asymmetry": extract_frontal_alpha_asymmetry(psd, freqs, ch_names),
+        "spectral_coherence": extract_spectral_coherence(data, sfreq, ch_names),
+    }
 
 
-def predict_eeg_file(file_path: str) -> dict:
+def predict_eeg_file(file_path: str, clean_path: str) -> dict:
     model = _load_model()
-    psd_feats, de_feats, hjorth_feats, faa_feats, coherence_feats = extract_band_powers(file_path)
-
-    # Existing XGBoost model uses strictly the 10 PSD features
-    X = pd.DataFrame([psd_feats])[FEATURE_NAMES]
-    pred = int(model.predict(X)[0])
+    features = extract_model_features(file_path)
+    X = pd.DataFrame([features])[FEATURE_NAMES]
     probs = model.predict_proba(X)[0]
-
+    pred = int(np.argmax(probs))
     return {
         "prediction": pred,
         "label": "MDD (Depression Risk)" if pred == 1 else "Healthy Control",
@@ -282,9 +295,6 @@ def predict_eeg_file(file_path: str) -> dict:
             "healthy": round(float(probs[0]) * 100, 2),
             "mdd": round(float(probs[1]) * 100, 2),
         },
-        "features": psd_feats,
-        "differential_entropy": de_feats,
-        "hjorth_parameters": hjorth_feats,
-        "frontal_alpha_asymmetry": faa_feats,
-        "spectral_coherence": coherence_feats,
+        "features": features,
+        **extract_biomarkers(clean_path),
     }
