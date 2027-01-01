@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
-import random
+import logging
+import secrets
 import uuid
 from pathlib import Path
 from typing import Optional
@@ -8,11 +9,23 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from backend.preprocessing.signal_pipeline import preprocess_eeg_file
+from backend.access import (
+    get_record_or_404,
+    get_subject_or_404,
+    is_admin,
+    require_verified_clinician,
+    scope_records,
+    scope_subjects,
+)
 from backend.auth.security import get_current_user
 from backend.database import SessionLocal, get_db
 from backend.models import AuditLog, EEGRecord, SubjectProfile, User
+from backend.ml.screening import output_path, run_preprocessing, run_screening, save_screening
+from backend.preprocessing.anonymizer import anonymize_eeg_header
 from backend.preprocessing.eeg_validator import validate_eeg_file
+from backend.preprocessing.signal_pipeline import InvalidSignalError
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/eeg", tags=["EEG Upload, Privacy & Screening (US-06 to US-15)"])
 
@@ -51,6 +64,8 @@ class EEGRecordResponse(BaseModel):
     session_number: int
     risk_level: str
     risk_score: Optional[float] = None
+    faa_index: Optional[float] = None
+    screened_at: Optional[datetime] = None
     sanitized_filename: str
     file_size_bytes: int
     anonymization_status: str
@@ -99,7 +114,7 @@ class ActionMessageResponse(BaseModel):
 def generate_unique_subject_id(db: Session) -> str:
     """Generates a unique anonymized Subject ID like SUBJ-4821 across profiles and records."""
     for _ in range(10000):
-        subject_id = f"SUBJ-{random.randint(1000, 9999)}"
+        subject_id = f"SUBJ-{1000 + secrets.randbelow(9000)}"
         in_profiles = db.query(SubjectProfile).filter(SubjectProfile.subject_code == subject_id).first()
         in_records = db.query(EEGRecord).filter(EEGRecord.subject_id == subject_id).first()
         if not in_profiles and not in_records:
@@ -116,18 +131,10 @@ def log_action(db: Session, email: Optional[str], action: str, details: str = ""
     db.commit()
 
 
-def _ensure_not_archived_or_admin(current_user: User, is_archived: bool) -> None:
-    if is_archived and current_user.role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Archived records can only be viewed or managed by an admin.",
-        )
-
-
 def run_eeg_preprocessing_job(record_id: int, file_path_str: str) -> None:
     """
-    US-15: Background task that validates EEG header integrity, channel count,
-    and flat-line signals asynchronously without blocking the HTTP upload response.
+    US-15: signal cleaning and AI inference in the background, so the upload
+    response returns immediately. CSV/TXT files are stored but cannot be screened.
     """
     db = SessionLocal()
     try:
@@ -139,26 +146,24 @@ def run_eeg_preprocessing_job(record_id: int, file_path_str: str) -> None:
         record.processing_error = None
         db.commit()
 
-        validation = validate_eeg_file(file_path_str)
-        if not validation.get("valid"):
-            file_path = Path(file_path_str)
-            if file_path.exists():
-                file_path.unlink()
-            record.processing_status = "failed"
-            record.processing_error = validation.get("error", "Invalid EEG file header or signal.")
-            db.commit()
-            return
-        output_stem = Path(record.sanitized_filename).stem
-        preprocess_eeg_file(file_path_str, output_stem)
+        if Path(file_path_str).suffix.lower() in {".edf", ".bdf"}:
+            record.preprocessing_report = run_preprocessing(record)
+            save_screening(record, run_screening(record))
         record.processing_status = "completed"
         record.processing_error = None
         db.commit()
     except Exception as exc:
         db.rollback()
+        # Only our own messages are shown; other errors go to the server log
+        message = "Signal processing failed. Please check the recording."
+        if isinstance(exc, InvalidSignalError):
+            message = str(exc)
+        else:
+            logger.exception("EEG job failed for record %s", record_id)
         record = db.query(EEGRecord).filter(EEGRecord.id == record_id).first()
         if record:
             record.processing_status = "failed"
-            record.processing_error = str(exc)
+            record.processing_error = message
             db.commit()
     finally:
         db.close()
@@ -208,17 +213,7 @@ async def _queue_single_eeg_upload(
     profile: Optional[SubjectProfile] = None
     if subject_id and subject_id.strip():
         clean_subject_id = subject_id.strip().upper()
-        profile = db.query(SubjectProfile).filter(SubjectProfile.subject_code == clean_subject_id).first()
-        if not profile:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Subject profile '{clean_subject_id}' not found. Create an anonymous profile first.",
-            )
-        if profile.is_archived:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Subject profile '{clean_subject_id}' is archived.",
-            )
+        profile = get_subject_or_404(clean_subject_id, db, current_user)
     else:
         clean_subject_id = generate_unique_subject_id(db)
         profile = SubjectProfile(
@@ -245,13 +240,23 @@ async def _queue_single_eeg_upload(
     with open(file_path, "wb") as f:
         f.write(contents)
 
+    # US-12: header problems are reported right away, and the file is not kept
+    validation = validate_eeg_file(str(file_path))
+    if not validation.get("valid"):
+        file_path.unlink(missing_ok=True)
+        db.rollback()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, validation["error"])
+
+    # US-06: remove personal data before the record is created
+    anonymize_eeg_header(file_path)
+
     record = EEGRecord(
         subject_id=clean_subject_id,
         subject_profile_id=profile.id,
         session_number=session_number,
         risk_level=normalized_risk,
         risk_score=risk_score,
-        original_filename=original_name,
+        original_filename=sanitized_filename,
         sanitized_filename=sanitized_filename,
         file_size_bytes=len(contents),
         anonymization_status="anonymized",
@@ -282,7 +287,7 @@ async def _queue_single_eeg_upload(
 @router.post("/subjects", response_model=SubjectProfileResponse, status_code=status.HTTP_201_CREATED)
 def create_anonymous_subject_profile(
     payload: SubjectProfileCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified_clinician),
     db: Session = Depends(get_db),
 ):
     """
@@ -317,11 +322,9 @@ def list_anonymous_subjects(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Lists anonymous subject profiles (Admin sees all; others see their own)."""
-    query = db.query(SubjectProfile)
-    if current_user.role != "admin":
-        query = query.filter(SubjectProfile.created_by == current_user.id)
-    if not include_archived or current_user.role != "admin":
+    """Lists anonymous subject profiles (Admins and approved researchers see all; clinicians see their own)."""
+    query = scope_subjects(db.query(SubjectProfile), current_user)
+    if not include_archived:
         query = query.filter(SubjectProfile.is_archived.is_(False))
     return query.order_by(SubjectProfile.created_at.desc()).all()
 
@@ -336,7 +339,7 @@ async def upload_and_anonymize_eeg(
     risk_level: str = Form("Pending"),
     risk_score: Optional[float] = Form(None),
     notes: Optional[str] = Form(None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified_clinician),
     db: Session = Depends(get_db),
 ):
     """Single EEG file upload queued for background validation/preprocessing (US-15)."""
@@ -361,7 +364,7 @@ async def upload_eeg_batch(
     subject_id: Optional[str] = Form(None),
     risk_level: str = Form("Pending"),
     notes: Optional[str] = Form(None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified_clinician),
     db: Session = Depends(get_db),
 ):
     """
@@ -422,20 +425,7 @@ def get_eeg_processing_status(
     db: Session = Depends(get_db),
 ):
     """US-15: Returns the background processing status for a specific EEG record."""
-    record = db.query(EEGRecord).filter(EEGRecord.id == record_id).first()
-    if not record:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"EEG record '{record_id}' not found.",
-        )
-
-    if current_user.role != "admin" and record.uploaded_by != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to view this EEG record status.",
-        )
-
-    return record
+    return get_record_or_404(record_id, db, current_user)
 
 
 # ==================== US-08: Search & Filter Screenings ====================
@@ -452,14 +442,10 @@ def list_and_filter_eeg_records(
 ):
     """
     US-08: Searches and filters EEG screening records by Subject ID, risk level,
-    and date range (Admin sees all; others see their own).
+    and date range (Admins and approved researchers see all; clinicians see their own).
     """
-    query = db.query(EEGRecord)
-
-    if current_user.role != "admin":
-        query = query.filter(EEGRecord.uploaded_by == current_user.id)
-
-    if not include_archived or current_user.role != "admin":
+    query = scope_records(db.query(EEGRecord), current_user)
+    if not include_archived:
         query = query.filter(EEGRecord.is_archived.is_(False))
 
     if subject_id and subject_id.strip():
@@ -493,22 +479,10 @@ def get_subject_follow_up_timeline(
     US-09: Retrieves longitudinal follow-up EEG sessions for a given SUBJ-ID
     ordered chronologically so clinicians can track progress over time.
     """
-    clean_code = subject_code.strip().upper()
-    profile = db.query(SubjectProfile).filter(SubjectProfile.subject_code == clean_code).first()
-    if not profile:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Subject '{clean_code}' not found.",
-        )
-
-    _ensure_not_archived_or_admin(current_user, profile.is_archived)
-
-    records_query = db.query(EEGRecord).filter(EEGRecord.subject_id == clean_code)
-    if current_user.role != "admin":
-        records_query = records_query.filter(
-            EEGRecord.uploaded_by == current_user.id,
-            EEGRecord.is_archived.is_(False),
-        )
+    profile = get_subject_or_404(subject_code, db, current_user)
+    records_query = scope_records(
+        db.query(EEGRecord).filter(EEGRecord.subject_id == profile.subject_code), current_user
+    )
 
     sessions = records_query.order_by(EEGRecord.session_number.asc(), EEGRecord.created_at.asc()).all()
     return SubjectTimelineResponse(
@@ -536,15 +510,9 @@ def archive_subject_records(
             detail="Confirmation required (confirm=true) before archiving records.",
         )
 
-    clean_code = subject_code.strip().upper()
-    profile = db.query(SubjectProfile).filter(SubjectProfile.subject_code == clean_code).first()
-    if not profile:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Subject '{clean_code}' not found.",
-        )
-
-    if current_user.role != "admin" and profile.created_by != current_user.id:
+    profile = get_subject_or_404(subject_code, db, current_user)
+    clean_code = profile.subject_code
+    if not is_admin(current_user) and profile.created_by != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to archive this subject record.",
@@ -586,15 +554,9 @@ def permanently_delete_subject_records(
             detail="Explicit confirmation (confirm=true) is required for permanent deletion.",
         )
 
-    clean_code = subject_code.strip().upper()
-    profile = db.query(SubjectProfile).filter(SubjectProfile.subject_code == clean_code).first()
-    if not profile:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Subject '{clean_code}' not found.",
-        )
-
-    if current_user.role != "admin" and profile.created_by != current_user.id:
+    profile = get_subject_or_404(subject_code, db, current_user)
+    clean_code = profile.subject_code
+    if not is_admin(current_user) and profile.created_by != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to permanently delete this subject record.",
@@ -605,6 +567,7 @@ def permanently_delete_subject_records(
         stored_file = EEG_UPLOAD_DIR / Path(rec.sanitized_filename).name
         if stored_file.exists() and stored_file.is_file():
             stored_file.unlink()
+        output_path(rec).unlink(missing_ok=True)
         db.delete(rec)
 
     db.delete(profile)

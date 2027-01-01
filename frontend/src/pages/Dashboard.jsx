@@ -26,7 +26,13 @@ import {
 } from "lucide-react";
 import SignalPreprocessingPanel from "../components/SignalPreprocessingPanel";
 import MLPredictionPanel from "../components/MLPredictionPanel";
+import DataRetentionPanel from "../components/DataRetentionPanel";
 import API from "../api";
+import { checkEegHeader } from "../eegHeaderCheck";
+import { useIdleLogout } from "../useIdleLogout";
+
+// Automatic polling must not keep an idle session alive (US-05)
+const BACKGROUND = { headers: { "X-Background": "1" } };
 
 // Larger, Sharp Clinical Brand Logo
 const MindPulseLogo = () => (
@@ -88,6 +94,7 @@ function Dashboard() {
 
   // US-02: License verification state (with PMDC & Expiry)
   const [licenseFile, setLicenseFile] = useState(null);
+  const [degreeFile, setDegreeFile] = useState(null);
   const [pmdcNumber, setPmdcNumber] = useState("");
   const [licenseExpiryDate, setLicenseExpiryDate] = useState("");
 
@@ -134,7 +141,7 @@ function Dashboard() {
 
   const fetchNotifications = async (showNewToast = false) => {
     try {
-      const res = await API.get("/auth/notifications");
+      const res = await API.get("/auth/notifications", BACKGROUND);
       const list = Array.isArray(res.data?.notifications) ? res.data.notifications : [];
       const count = res.data?.unread_count || 0;
 
@@ -176,6 +183,8 @@ function Dashboard() {
     navigate("/login");
   };
 
+  useIdleLogout(handleLogout, () => API.get("/auth/me").catch(() => {}));
+
   const formatError = (err, fallback) => {
     const detail = err?.response?.data?.detail;
     if (Array.isArray(detail)) return detail.map((d) => d.msg).join(", ");
@@ -183,7 +192,7 @@ function Dashboard() {
     return detail || fallback;
   };
 
-  const fetchFilteredRecords = async (overrides = {}) => {
+  const fetchFilteredRecords = async (overrides = {}, config = {}) => {
     const subId = overrides.subject_id !== undefined ? overrides.subject_id : filterSubjectId;
     const risk = overrides.risk_level !== undefined ? overrides.risk_level : filterRiskLevel;
     const start = overrides.start_date !== undefined ? overrides.start_date : filterStartDate;
@@ -193,7 +202,7 @@ function Dashboard() {
     if (risk.trim()) params.risk_level = risk.trim();
     if (start) params.start_date = `${start}T00:00:00`;
     if (end) params.end_date = `${end}T23:59:59`;
-    const eegRes = await API.get("/eeg/records", { params });
+    const eegRes = await API.get("/eeg/records", { ...config, params });
     setEegRecords(Array.isArray(eegRes.data) ? eegRes.data : []);
   };
 
@@ -279,7 +288,7 @@ function Dashboard() {
     });
     if (!hasPendingJobs) return;
     const interval = setInterval(() => {
-      fetchFilteredRecords().catch(() => {});
+      fetchFilteredRecords({}, BACKGROUND).catch(() => {});
     }, 3000);
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -340,6 +349,7 @@ function Dashboard() {
     }
     const formData = new FormData();
     formData.append("file", licenseFile);
+    if (degreeFile) formData.append("degree", degreeFile);
     formData.append("pmdc_number", pmdcNumber.trim().toUpperCase());
     if (licenseExpiryDate) {
       formData.append("license_expiry_date", licenseExpiryDate);
@@ -351,6 +361,7 @@ function Dashboard() {
       setMessage("Medical license uploaded with security watermark and sent for Admin verification.");
       showToast("License Submitted", "Admin has been notified to review your license.", "success");
       setLicenseFile(null);
+      setDegreeFile(null);
       setPmdcNumber("");
       setLicenseExpiryDate("");
       e.target.reset();
@@ -360,7 +371,7 @@ function Dashboard() {
     }
   };
 
-  const addEegFiles = (fileList) => {
+  const addEegFiles = async (fileList) => {
     if (!fileList || fileList.length === 0) return;
     setError("");
     setMessage("");
@@ -368,7 +379,7 @@ function Dashboard() {
     const incoming = Array.from(fileList);
     const valid = [];
     const rejectedNames = [];
-    incoming.forEach((file) => {
+    for (const file of incoming) {
       const lowerName = file.name.toLowerCase();
       const isValidExt = ALLOWED_EEG_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
       if (!isValidExt) {
@@ -376,9 +387,11 @@ function Dashboard() {
       } else if (file.size > 50 * 1024 * 1024) {
         rejectedNames.push(`${file.name} (exceeds 50 MB)`);
       } else {
-        valid.push(file);
+        const headerError = await checkEegHeader(file);
+        if (headerError) rejectedNames.push(`${file.name} (${headerError})`);
+        else valid.push(file);
       }
-    });
+    }
     if (rejectedNames.length > 0) {
       setError(`Skipped file(s): ${rejectedNames.join(", ")}`);
     }
@@ -550,10 +563,11 @@ function Dashboard() {
     }
   };
 
-  const handleViewLicense = async (targetUser) => {
+  const handleViewLicense = async (targetUser, doc = "license") => {
     setError("");
     try {
       const res = await API.get(`/auth/admin/users/${targetUser.id}/license`, {
+        params: { doc },
         responseType: "blob",
       });
       const blobUrl = URL.createObjectURL(res.data);
@@ -948,6 +962,12 @@ function Dashboard() {
           </div>
         )}
 
+        {role === "researcher" && !isDoctorVerified && (
+          <div style={{ ...getStatusBadgeStyle("Pending"), padding: "12px 16px", borderRadius: "10px", marginBottom: "22px", fontSize: "13px" }}>
+            Your researcher account is waiting for Admin approval. Anonymized EEG records appear here once it is approved.
+          </div>
+        )}
+
         {/* Action Feedback Messages */}
         {message && (
           <div
@@ -1094,12 +1114,24 @@ function Dashboard() {
                         />
                       </div>
                     </div>
-                    <input
-                      type="file"
-                      accept=".pdf,.png,.jpg,.jpeg"
-                      onChange={(e) => setLicenseFile(e.target.files[0])}
-                      style={{ width: "100%", marginBottom: "18px", fontSize: "13px" }}
-                    />
+                    <label style={{ display: "block", fontSize: "12px", fontWeight: "600", color: "#334155", marginBottom: "12px" }}>
+                      Medical License *
+                      <input
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg"
+                        onChange={(e) => setLicenseFile(e.target.files[0])}
+                        style={{ width: "100%", marginTop: "5px", fontSize: "13px" }}
+                      />
+                    </label>
+                    <label style={{ display: "block", fontSize: "12px", fontWeight: "600", color: "#334155", marginBottom: "18px" }}>
+                      Degree (Optional)
+                      <input
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg"
+                        onChange={(e) => setDegreeFile(e.target.files[0])}
+                        style={{ width: "100%", marginTop: "5px", fontSize: "13px" }}
+                      />
+                    </label>
                     <div style={{ display: "flex", justifyContent: "flex-end", paddingTop: "12px", borderTop: "1px solid #f1f5f9" }}>
                       <button type="submit" style={primaryBtnStyle}>
                         <UploadCloud size={15} />
@@ -1694,11 +1726,11 @@ function Dashboard() {
               </select>
             </div>
             <SignalPreprocessingPanel
+              key={selectedRecordId}
               recordId={selectedRecordId}
-              token={localStorage.getItem("mindpulse_token")}
             />
             <div style={{ marginTop: "20px" }}>
-              <MLPredictionPanel recordId={selectedRecordId} />
+              <MLPredictionPanel key={selectedRecordId} recordId={selectedRecordId} />
             </div>
           </div>
         )}
@@ -1805,7 +1837,7 @@ function Dashboard() {
                             )}
                           </td>
                           <td style={{ padding: "10px 12px" }}>
-                            {isClinician ? (
+                            {u.role?.toLowerCase() !== "admin" ? (
                               <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                                 {u.license_file_path && (
                                   <button
@@ -1819,7 +1851,17 @@ function Dashboard() {
                                     }}
                                   >
                                     <Eye size={13} />
-                                    View Doc
+                                    View License
+                                  </button>
+                                )}
+                                {u.degree_file_path && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleViewLicense(u, "degree")}
+                                    style={{ ...secondaryBtnStyle, padding: "5px 9px", fontSize: "12px" }}
+                                  >
+                                    <Eye size={13} />
+                                    View Degree
                                   </button>
                                 )}
                                 {!isApproved && (
@@ -1835,10 +1877,10 @@ function Dashboard() {
                                       background: "#f0fdf4",
                                     }}
                                   >
-                                    Approve
+                                    {isSuspended ? "Reactivate" : "Approve"}
                                   </button>
                                 )}
-                                {!isRejected && !isApproved && (
+                                {!isRejected && !isApproved && !isSuspended && (
                                   <button
                                     type="button"
                                     onClick={() => handleVerification(u, "Rejected")}
@@ -1882,6 +1924,9 @@ function Dashboard() {
                 </tbody>
               </table>
             </div>
+            <DataRetentionPanel
+              buttonStyle={{ ...secondaryBtnStyle, padding: "5px 9px", fontSize: "12px" }}
+            />
           </div>
         )}
 

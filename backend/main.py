@@ -2,13 +2,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.auth.auth_routes import router as auth_router
-from backend.database import Base, engine
+from backend.config import FRONTEND_ORIGINS
+from backend.database import Base, add_missing_columns, engine
 from backend.preprocessing.eeg_routes import router as eeg_router
 from backend.preprocessing.signal_routes import router as signal_router
 from backend.ml.ml_routes import router as ml_router
 
 # Automatically create database tables on startup
 Base.metadata.create_all(bind=engine)
+add_missing_columns()
 
 app = FastAPI(
     title="MindPulse - EEG Mental Health Screening API",
@@ -19,7 +21,7 @@ app = FastAPI(
 # CORS setup for frontend integration / cloud deployment
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=FRONTEND_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
