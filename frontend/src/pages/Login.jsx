@@ -288,6 +288,7 @@ function Login() {
                   style={{ ...styles.input, paddingLeft: "12px" }}
                 >
                   <option value="clinician">Clinician</option>
+                  <option value="technician">Lab Technician</option>
                   <option value="researcher">Researcher</option>
                   <option value="admin">Admin</option>
                 </select>

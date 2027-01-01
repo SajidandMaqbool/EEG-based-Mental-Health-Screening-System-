@@ -4,6 +4,30 @@ from sqlalchemy.orm import relationship
 from backend.database import Base
 
 
+class Clinic(Base):
+    """US-29: an institution. Staff only see screenings that belong to their clinic."""
+    __tablename__ = "clinics"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(150), unique=True, nullable=False)
+    city = Column(String(100), nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class ReportTemplate(Base):
+    """US-30: a version of the disclaimer and AI release label. Exactly one is active."""
+    __tablename__ = "report_templates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), nullable=False)
+    disclaimer = Column(Text, nullable=False)
+    model_version = Column(String(60), nullable=False)
+    is_active = Column(Boolean, default=False, nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -11,7 +35,11 @@ class User(Base):
     full_name = Column(String(120), nullable=False)
     email = Column(String(150), unique=True, index=True, nullable=False)
     hashed_password = Column(String(255), nullable=False)
-    role = Column(String(30), nullable=False, default="clinician")  # clinician, admin, researcher
+    role = Column(String(30), nullable=False, default="clinician")  # clinician, technician, researcher, admin
+
+    # US-29: clinic membership; technicians also have a supervising clinician
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=True, index=True)
+    supervisor_id = Column(Integer, ForeignKey("users.id"), nullable=True)
 
     # US-02 & US-04: Enhanced License Verification & Audit
     license_file_path = Column(String(255), nullable=True)
@@ -54,6 +82,7 @@ class SubjectProfile(Base):
     archived_at = Column(DateTime(timezone=True), nullable=True)
 
     created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     created_by_user = relationship("User", back_populates="subject_profiles")
@@ -99,6 +128,7 @@ class EEGRecord(Base):
     archived_at = Column(DateTime(timezone=True), nullable=True)
 
     uploaded_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     owner = relationship("User", back_populates="eeg_records")

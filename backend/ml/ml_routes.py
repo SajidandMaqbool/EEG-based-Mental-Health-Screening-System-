@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from backend.access import can_modify_record, get_record_or_404
-from backend.auth.security import get_current_user
+from backend.access import can_modify_record, get_record_or_404, require_analyst
 from backend.database import get_db
+from backend.governance.report_settings import report_stamp
 from backend.ml.screening import (
     output_path,
     run_preprocessing,
@@ -21,7 +21,7 @@ router = APIRouter(prefix="/ml", tags=["ML Screening & Biomarkers (US-21 to US-2
 def predict_record(
     record_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_analyst),
 ):
     """Returns the saved screening, or calculates it the first time."""
     record = get_record_or_404(record_id, db, current_user)
@@ -33,7 +33,7 @@ def predict_record(
             report = None
             if not output_path(record).exists():
                 report = run_preprocessing(record)
-            result = run_screening(record)
+            result = {**run_screening(record), **report_stamp(db)}
         except InvalidSignalError as exc:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
         if can_modify_record(record, current_user):
