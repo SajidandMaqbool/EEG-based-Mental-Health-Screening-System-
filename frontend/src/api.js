@@ -1,7 +1,7 @@
 import axios from "axios";
 
 const API = axios.create({
-  baseURL: "http://127.0.0.1:8000",
+  baseURL: import.meta.env.VITE_API_URL || "http://127.0.0.1:8000",
 });
 
 // Har request ke saath JWT token automatically attach karein
@@ -20,7 +20,10 @@ API.interceptors.request.use(
 API.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && error.response.status === 401) {
+    const isSuspended =
+      error.response?.status === 403 &&
+      String(error.response.data?.detail || "").startsWith("Account suspended");
+    if (error.response?.status === 401 || isSuspended) {
       localStorage.removeItem("mindpulse_token");
       localStorage.removeItem("mindpulse_user");
       if (window.location.pathname !== "/login") {

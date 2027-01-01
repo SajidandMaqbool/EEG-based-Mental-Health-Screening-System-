@@ -1,5 +1,5 @@
-﻿from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, DateTime, Date, ForeignKey, Text, Boolean, Float
+from datetime import datetime, timezone
+from sqlalchemy import Column, Integer, String, DateTime, Date, ForeignKey, Text, Boolean, Float, JSON
 from sqlalchemy.orm import relationship
 from backend.database import Base
 
@@ -15,6 +15,7 @@ class User(Base):
 
     # US-02 & US-04: Enhanced License Verification & Audit
     license_file_path = Column(String(255), nullable=True)
+    degree_file_path = Column(String(255), nullable=True)
     verification_status = Column(String(30), default="pending")  # pending, approved, rejected, suspended
     pmdc_number = Column(String(50), nullable=True, index=True)  # e.g., 12345-P
     license_expiry_date = Column(Date, nullable=True)            # e.g., 2028-12-31
@@ -27,6 +28,7 @@ class User(Base):
     is_2fa_enabled = Column(Boolean, default=True, nullable=False)
     otp_code = Column(String(6), nullable=True)
     otp_expires_at = Column(DateTime(timezone=True), nullable=True)
+    otp_attempts = Column(Integer, nullable=True, default=0)
 
     # US-05: Session tracking
     last_active_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
@@ -85,6 +87,12 @@ class EEGRecord(Base):
     # US-15: Background async processing status
     processing_status = Column(String(30), default="queued", index=True, nullable=False)  # queued, processing, completed, failed
     processing_error = Column(Text, nullable=True)
+
+    # US-16 to US-25: Saved results, so a case reopens without recalculating
+    preprocessing_report = Column(JSON, nullable=True)
+    analysis_result = Column(JSON, nullable=True)
+    faa_index = Column(Float, nullable=True)  # US-24: mean Frontal Alpha Asymmetry
+    screened_at = Column(DateTime(timezone=True), nullable=True)
 
     # US-10: Record archiving flag
     is_archived = Column(Boolean, default=False, index=True, nullable=False)

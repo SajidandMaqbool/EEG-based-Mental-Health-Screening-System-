@@ -220,6 +220,35 @@ function MLPredictionPanel({ recordId }) {
             </div>
           </div>
 
+          {/* US-21: Absolute & Relative PSD Table */}
+          {screening.psd_table && (
+            <div style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid #e2e8f0", overflowX: "auto" }}>
+              <h4 style={{ margin: "0 0 10px", fontSize: "15px", color: "#0f172a" }}>
+                Power Spectral Density — Welch (US-21)
+              </h4>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px", textAlign: "left" }}>
+                <thead>
+                  <tr style={{ background: "#f8fafc", color: "#475569" }}>
+                    <th style={{ padding: "8px 12px" }}>Band</th>
+                    <th style={{ padding: "8px 12px" }}>Range (Hz)</th>
+                    <th style={{ padding: "8px 12px" }}>Absolute power (µV²)</th>
+                    <th style={{ padding: "8px 12px" }}>Relative power</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {screening.psd_table.map((row) => (
+                    <tr key={row.band} style={{ borderTop: "1px solid #e2e8f0" }}>
+                      <td style={{ padding: "8px 12px", textTransform: "capitalize", fontWeight: "600" }}>{row.band}</td>
+                      <td style={{ padding: "8px 12px" }}>{row.range_hz}</td>
+                      <td style={{ padding: "8px 12px" }}>{row.absolute_uv2}</td>
+                      <td style={{ padding: "8px 12px" }}>{row.relative_percent}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           {/* US-22: Differential Entropy Section */}
           {deFeatures && (
             <div
@@ -386,7 +415,7 @@ function MLPredictionPanel({ recordId }) {
                       marginBottom: "6px",
                     }}
                   >
-                    Signal Variance (V²)
+                    Signal Variance (µV²)
                   </div>
                   <div
                     style={{

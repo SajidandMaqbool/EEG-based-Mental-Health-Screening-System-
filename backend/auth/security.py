@@ -1,18 +1,18 @@
-﻿import os
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
+from backend.config import SECRET_KEY
 from backend.database import get_db
 from backend.models import User
 
-# Security Configuration (Use strong SECRET_KEY in .env for cloud deployment)
-SECRET_KEY = os.getenv("SECRET_KEY", "mindpulse-dev-secret-key-change-in-production-2026")
+# Security configuration (SECRET_KEY comes from backend/config.py)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
 INACTIVITY_TIMEOUT_MINUTES = 15  # US-05 requirement
@@ -44,6 +44,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 def get_current_user(
     token: str = Depends(oauth2_scheme),
     db: Session = Depends(get_db),
+    x_background: Optional[str] = Header(default=None),
 ) -> User:
     """
     Decodes JWT token, fetches the user, and enforces the 15-minute
@@ -67,6 +68,12 @@ def get_current_user(
     if user is None:
         raise credentials_exception
 
+    if user.is_suspended:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account suspended. Contact the admin.",
+        )
+
     # US-05: 15-minute inactivity check
     now = datetime.now(timezone.utc)
     if user.last_active_at is not None:
@@ -81,9 +88,10 @@ def get_current_user(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-    # Refresh last_active_at timestamp on valid request
-    user.last_active_at = now
-    db.commit()
+    # Automatic polling sends X-Background and must not keep an idle session alive
+    if not x_background:
+        user.last_active_at = now
+        db.commit()
     return user
 
 
