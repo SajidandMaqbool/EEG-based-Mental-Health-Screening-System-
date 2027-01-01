@@ -1,8 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from backend.access import can_modify_record, get_record_or_404
-from backend.auth.security import get_current_user
+from backend.access import can_modify_record, get_record_or_404, require_analyst
 from backend.database import get_db
 from backend.ml.screening import output_path, run_preprocessing, source_path
 from backend.models import User
@@ -18,7 +17,7 @@ router = APIRouter(
 def run_full_preprocessing_pipeline(
     record_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_analyst),
 ):
     """Returns the saved pipeline report, or runs US-16 to US-20 the first time."""
     record = get_record_or_404(record_id, db, current_user)

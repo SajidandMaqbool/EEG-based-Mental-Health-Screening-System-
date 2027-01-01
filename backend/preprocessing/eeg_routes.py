@@ -12,14 +12,15 @@ from sqlalchemy.orm import Session
 from backend.access import (
     get_record_or_404,
     get_subject_or_404,
-    is_admin,
-    require_verified_clinician,
+    can_manage_subject,
+    require_uploader,
     scope_records,
     scope_subjects,
 )
 from backend.auth.security import get_current_user
 from backend.database import SessionLocal, get_db
 from backend.models import AuditLog, EEGRecord, SubjectProfile, User
+from backend.governance.report_settings import report_stamp
 from backend.ml.screening import output_path, run_preprocessing, run_screening, save_screening
 from backend.preprocessing.anonymizer import anonymize_eeg_header
 from backend.preprocessing.eeg_validator import validate_eeg_file
@@ -148,7 +149,7 @@ def run_eeg_preprocessing_job(record_id: int, file_path_str: str) -> None:
 
         if Path(file_path_str).suffix.lower() in {".edf", ".bdf"}:
             record.preprocessing_report = run_preprocessing(record)
-            save_screening(record, run_screening(record))
+            save_screening(record, {**run_screening(record), **report_stamp(db)})
         record.processing_status = "completed"
         record.processing_error = None
         db.commit()
@@ -203,6 +204,8 @@ async def _queue_single_eeg_upload(
         )
 
     normalized_risk = risk_level.strip().capitalize()
+    if current_user.role == "technician":
+        normalized_risk, risk_score = "Pending", None  # Risk tags are a clinical judgement
     allowed_risks = {"Pending", "Low", "Moderate", "High"}
     if normalized_risk not in allowed_risks:
         raise HTTPException(
@@ -223,6 +226,7 @@ async def _queue_single_eeg_upload(
             baseline_phq9=None,
             is_archived=False,
             created_by=current_user.id,
+            clinic_id=current_user.clinic_id,
         )
         db.add(profile)
         db.flush()
@@ -265,6 +269,7 @@ async def _queue_single_eeg_upload(
         notes=notes,
         is_archived=False,
         uploaded_by=current_user.id,
+        clinic_id=profile.clinic_id,
     )
     db.add(record)
     db.commit()
@@ -287,7 +292,7 @@ async def _queue_single_eeg_upload(
 @router.post("/subjects", response_model=SubjectProfileResponse, status_code=status.HTTP_201_CREATED)
 def create_anonymous_subject_profile(
     payload: SubjectProfileCreate,
-    current_user: User = Depends(require_verified_clinician),
+    current_user: User = Depends(require_uploader),
     db: Session = Depends(get_db),
 ):
     """
@@ -302,6 +307,7 @@ def create_anonymous_subject_profile(
         baseline_phq9=payload.baseline_phq9,
         is_archived=False,
         created_by=current_user.id,
+        clinic_id=current_user.clinic_id,
     )
     db.add(profile)
     db.commit()
@@ -322,7 +328,7 @@ def list_anonymous_subjects(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Lists anonymous subject profiles (Admins and approved researchers see all; clinicians see their own)."""
+    """Lists anonymous subject profiles (Admins see all; staff see their own clinic)."""
     query = scope_subjects(db.query(SubjectProfile), current_user)
     if not include_archived:
         query = query.filter(SubjectProfile.is_archived.is_(False))
@@ -339,7 +345,7 @@ async def upload_and_anonymize_eeg(
     risk_level: str = Form("Pending"),
     risk_score: Optional[float] = Form(None),
     notes: Optional[str] = Form(None),
-    current_user: User = Depends(require_verified_clinician),
+    current_user: User = Depends(require_uploader),
     db: Session = Depends(get_db),
 ):
     """Single EEG file upload queued for background validation/preprocessing (US-15)."""
@@ -364,7 +370,7 @@ async def upload_eeg_batch(
     subject_id: Optional[str] = Form(None),
     risk_level: str = Form("Pending"),
     notes: Optional[str] = Form(None),
-    current_user: User = Depends(require_verified_clinician),
+    current_user: User = Depends(require_uploader),
     db: Session = Depends(get_db),
 ):
     """
@@ -442,7 +448,7 @@ def list_and_filter_eeg_records(
 ):
     """
     US-08: Searches and filters EEG screening records by Subject ID, risk level,
-    and date range (Admins and approved researchers see all; clinicians see their own).
+    and date range (Admins see all; staff see their own clinic).
     """
     query = scope_records(db.query(EEGRecord), current_user)
     if not include_archived:
@@ -512,7 +518,7 @@ def archive_subject_records(
 
     profile = get_subject_or_404(subject_code, db, current_user)
     clean_code = profile.subject_code
-    if not is_admin(current_user) and profile.created_by != current_user.id:
+    if not can_manage_subject(profile, current_user, db):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to archive this subject record.",
@@ -556,7 +562,7 @@ def permanently_delete_subject_records(
 
     profile = get_subject_or_404(subject_code, db, current_user)
     clean_code = profile.subject_code
-    if not is_admin(current_user) and profile.created_by != current_user.id:
+    if not can_manage_subject(profile, current_user, db):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to permanently delete this subject record.",

@@ -220,6 +220,13 @@ function MLPredictionPanel({ recordId }) {
             </div>
           </div>
 
+          {/* US-30: AI release and disclaimer this result was produced with */}
+          <p style={{ margin: "14px 0 0", fontSize: "12px", color: "#475569", lineHeight: "1.5" }}>
+            <strong>AI release:</strong> {screening.model_version || "not recorded"}
+            {screening.model_checksum && ` (model file ${screening.model_checksum})`}
+            {screening.disclaimer && <><br /><strong>Disclaimer:</strong> {screening.disclaimer}</>}
+          </p>
+
           {/* US-21: Absolute & Relative PSD Table */}
           {screening.psd_table && (
             <div style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid #e2e8f0", overflowX: "auto" }}>
