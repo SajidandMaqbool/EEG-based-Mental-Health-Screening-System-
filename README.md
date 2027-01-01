@@ -117,6 +117,14 @@ EEG-based-Mental-Health-Screening-System-/
 
 ---
 
+## System Governance (US-26 – US-30)
+
+- **US-26:** Search and filter accounts, see repeated failed logins, suspend and reactivate. Suspended accounts lose API access immediately.
+- **US-27:** Live counters for clinicians, active clinics, screenings and storage.
+- **US-28:** Append-only audit log (enforced by database triggers) with filters, failed logins and CSV export.
+- **US-29:** Clinics, staff assignment and a **Lab Technician** role. Staff only see screenings from their own clinic.
+- **US-30:** Versioned disclaimers and AI release labels, stamped on every new screening with a checksum of the model file.
+
 ## Run Locally
 
 ```bash
@@ -136,6 +144,7 @@ npm install && npm run dev
 
 ## Known Limits
 
+- Storage is measured on the server disk. AWS S3 is not connected yet.
 - CSV/TXT files can be stored but not screened, because they have no sampling rate.
 - The XGBoost model has no recorded dataset or accuracy, and the risk cut-offs (40% and 70%) are not clinically validated.
 - The model uses filtered data without ICA, matching the original prediction code. Biomarkers use the ICA-cleaned signal.

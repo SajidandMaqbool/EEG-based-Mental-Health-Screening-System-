@@ -27,6 +27,12 @@ import {
 import SignalPreprocessingPanel from "../components/SignalPreprocessingPanel";
 import MLPredictionPanel from "../components/MLPredictionPanel";
 import DataRetentionPanel from "../components/DataRetentionPanel";
+import {
+  AnalyticsPanel,
+  AuditLogPanel,
+  ClinicsPanel,
+  ReportTemplatesPanel,
+} from "../components/GovernancePanels";
 import API from "../api";
 import { checkEegHeader } from "../eegHeaderCheck";
 import { useIdleLogout } from "../useIdleLogout";
@@ -128,6 +134,10 @@ function Dashboard() {
 
   // US-04: Admin users list
   const [usersList, setUsersList] = useState([]);
+  const [failedLogins, setFailedLogins] = useState({});
+  const [userSearch, setUserSearch] = useState("");
+  const [userStatus, setUserStatus] = useState("");
+  const [disclaimer, setDisclaimer] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -233,7 +243,10 @@ function Dashboard() {
       const role = currentUser.role?.toLowerCase();
 
       // Separation of Duties: Only Clinician & Researcher fetch EEG clinical data
-      if (role === "clinician" || role === "researcher") {
+      if (role !== "admin") {
+        API.get("/report-settings/active")
+          .then((res) => setDisclaimer(res.data.disclaimer))
+          .catch(() => {});
         try {
           await fetchFilteredRecords();
         } catch {
@@ -251,6 +264,8 @@ function Dashboard() {
         try {
           const usersRes = await API.get("/auth/admin/users");
           setUsersList(Array.isArray(usersRes.data) ? usersRes.data : []);
+          const failedRes = await API.get("/admin/failed-logins");
+          setFailedLogins(failedRes.data);
         } catch {
           setUsersList([]);
         }
@@ -670,6 +685,12 @@ function Dashboard() {
   const doctorStatus = user?.verification_status || "Pending";
   const isDoctorVerified = doctorStatus.toLowerCase() === "approved" && !user?.is_suspended;
   const canManageRecords = role === "clinician";
+  const canUpload = role === "clinician" || role === "technician";
+  const visibleUsers = usersList.filter((u) => {
+    const text = `${u.full_name} ${u.email} ${u.pmdc_number || ""}`.toLowerCase();
+    const status = (u.verification_status || "pending").toLowerCase();
+    return text.includes(userSearch.trim().toLowerCase()) && (!userStatus || status === userStatus);
+  });
   const isPolling = eegRecords.some((rec) => {
     const status = (rec.processing_status || "").toLowerCase();
     return status === "queued" || status === "processing";
@@ -678,7 +699,7 @@ function Dashboard() {
   // Separation of Duties: Admin does NOT see Screenings or Preprocessing tabs
   const tabs = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
-    ...(role === "clinician"
+    ...(canUpload
       ? [
           {
             id: "upload",
@@ -687,14 +708,21 @@ function Dashboard() {
           },
         ]
       : []),
+    ...(!isAdmin
+      ? [{ id: "screenings", label: `Screenings (${eegRecords.length})`, icon: Database }]
+      : []),
     ...(role === "clinician" || role === "researcher"
       ? [
-          { id: "screenings", label: `Screenings (${eegRecords.length})`, icon: Database },
           { id: "preprocessing", label: "Preprocessing & ML", icon: Activity },
         ]
       : []),
     ...(isAdmin
-      ? [{ id: "admin", label: "Admin Panel", icon: ShieldCheck }]
+      ? [
+          { id: "admin", label: "Admin Panel", icon: ShieldCheck },
+          { id: "clinics", label: "Clinics & Staff", icon: UserPlus },
+          { id: "audit", label: "Audit Logs", icon: FileText },
+          { id: "release", label: "Disclaimer & AI Release", icon: Info },
+        ]
       : []),
     { id: "notifications", label: "Notifications", icon: Bell, badge: unreadCount },
   ];
@@ -750,6 +778,13 @@ function Dashboard() {
     color: "#0f172a",
     boxSizing: "border-box",
     outline: "none",
+  };
+
+  const panelStyles = {
+    card: cardStyle,
+    input: inputStyle,
+    primary: primaryBtnStyle,
+    secondary: secondaryBtnStyle,
   };
 
   return (
@@ -962,6 +997,16 @@ function Dashboard() {
           </div>
         )}
 
+        {role === "technician" && (!isDoctorVerified || !user?.supervisor_id) && (
+          <div style={{ ...getStatusBadgeStyle("Pending"), padding: "12px 16px", borderRadius: "10px", marginBottom: "22px", fontSize: "13px" }}>
+            An Admin must approve your account and assign you to a clinic and supervisor before you can upload EEG recordings.
+          </div>
+        )}
+        {role === "researcher" && isDoctorVerified && !user?.clinic_id && (
+          <div style={{ ...getStatusBadgeStyle("Pending"), padding: "12px 16px", borderRadius: "10px", marginBottom: "22px", fontSize: "13px" }}>
+            You are approved, but not assigned to a clinic yet. Your clinic&apos;s anonymized EEG records appear here after an Admin assigns you.
+          </div>
+        )}
         {role === "researcher" && !isDoctorVerified && (
           <div style={{ ...getStatusBadgeStyle("Pending"), padding: "12px 16px", borderRadius: "10px", marginBottom: "22px", fontSize: "13px" }}>
             Your researcher account is waiting for Admin approval. Anonymized EEG records appear here once it is approved.
@@ -1210,7 +1255,7 @@ function Dashboard() {
         )}
 
         {/* ==================== TAB 2: EEG UPLOAD (CLINICIAN + RBAC LOCK) ==================== */}
-        {activeTab === "upload" && role === "clinician" && (
+        {activeTab === "upload" && canUpload && (
           !isDoctorVerified ? (
             <div style={{ ...cardStyle, maxWidth: "600px", margin: "40px auto", textAlign: "center", padding: "36px 28px" }}>
               <div
@@ -1271,7 +1316,7 @@ function Dashboard() {
                   <label style={{ display: "block", fontSize: "12px", fontWeight: "600", marginBottom: "5px", color: "#334155" }}>
                     Initial Screening Risk Tag
                   </label>
-                  <select value={riskLevel} onChange={(e) => setRiskLevel(e.target.value)} style={inputStyle}>
+                  <select value={riskLevel} disabled={role === "technician"} onChange={(e) => setRiskLevel(e.target.value)} style={inputStyle}>
                     <option value="Pending">Pending</option>
                     <option value="Low">Low</option>
                     <option value="Moderate">Moderate</option>
@@ -1443,7 +1488,7 @@ function Dashboard() {
         )}
 
         {/* ==================== TAB 3: SCREENINGS ==================== */}
-        {activeTab === "screenings" && (role === "clinician" || role === "researcher") && (
+        {activeTab === "screenings" && !isAdmin && (
           <div style={cardStyle}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "16px" }}>
               <div>
@@ -1575,7 +1620,7 @@ function Dashboard() {
                           {rec.is_archived ? "Archived" : rec.anonymization_status || "Anonymized"}
                         </td>
                         <td style={{ padding: "10px 12px", display: "flex", gap: "6px" }}>
-                          <button
+                          {role !== "technician" && <button
                             type="button"
                             onClick={() => handleAnalyzeRecord(rec.id)}
                             style={{
@@ -1585,7 +1630,7 @@ function Dashboard() {
                             }}
                           >
                             Analyze <ArrowRight size={13} />
-                          </button>
+                          </button>}
                           <button
                             type="button"
                             onClick={() => handleViewTimeline(rec.subject_id)}
@@ -1705,7 +1750,7 @@ function Dashboard() {
             >
               <Info size={16} style={{ flexShrink: 0, marginTop: "2px" }} />
               <span>
-                <strong>Clinical Decision Support Disclaimer:</strong> The preprocessing metrics and ML/MDD risk predictions shown below are an <strong>AI screening aid only</strong> and do <strong>not</strong> constitute a confirmed medical diagnosis. All outputs must be reviewed by a PMDC-registered clinician.
+                <strong>Clinical Decision Support Disclaimer:</strong> {disclaimer || "AI screening aid only. Not a medical diagnosis. All outputs must be reviewed by a PMDC-registered clinician."}
               </span>
             </div>
             <div style={{ marginBottom: "18px", display: "flex", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
@@ -1736,6 +1781,10 @@ function Dashboard() {
         )}
 
         {/* ==================== TAB 5: ADMIN PANEL ==================== */}
+        {activeTab === "clinics" && isAdmin && <ClinicsPanel styles={panelStyles} />}
+        {activeTab === "audit" && isAdmin && <AuditLogPanel styles={panelStyles} />}
+        {activeTab === "release" && isAdmin && <ReportTemplatesPanel styles={panelStyles} />}
+        {activeTab === "admin" && isAdmin && <AnalyticsPanel styles={panelStyles} />}
         {activeTab === "admin" && isAdmin && (
           <div style={cardStyle}>
             <h3 style={{ margin: "0 0 4px", fontSize: "17px", fontWeight: "700", display: "flex", alignItems: "center", gap: "8px" }}>
@@ -1744,6 +1793,27 @@ function Dashboard() {
             <p style={{ color: "#64748b", fontSize: "13px", margin: "0 0 16px" }}>
               {usersList.length} user{usersList.length !== 1 ? "s" : ""} registered • All document views and status changes are logged for HIPAA/PMDC audit.
             </p>
+            <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", marginBottom: "14px" }}>
+              <input
+                aria-label="Search users"
+                placeholder="Search name, email or PMDC number"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                style={{ ...inputStyle, flex: "1 1 260px", width: "auto" }}
+              />
+              <select
+                aria-label="Filter by status"
+                value={userStatus}
+                onChange={(e) => setUserStatus(e.target.value)}
+                style={{ ...inputStyle, width: "auto" }}
+              >
+                <option value="">All statuses</option>
+                <option value="pending">Pending</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+                <option value="suspended">Suspended</option>
+              </select>
+            </div>
             <div style={{ overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: "8px", background: "#fff" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
                 <thead>
@@ -1756,14 +1826,14 @@ function Dashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {usersList.length === 0 ? (
+                  {visibleUsers.length === 0 ? (
                     <tr>
                       <td colSpan="5" style={{ padding: "18px", color: "#64748b", textAlign: "center", fontSize: "13px" }}>
                         No registered users found.
                       </td>
                     </tr>
                   ) : (
-                    usersList.map((u) => {
+                    visibleUsers.map((u) => {
                       const status = u.verification_status || "Pending";
                       const normalizedStatus = status.toLowerCase();
                       const isClinician = u.role?.toLowerCase() === "clinician";
@@ -1775,6 +1845,11 @@ function Dashboard() {
                           <td style={{ padding: "10px 12px" }}>
                             <div style={{ fontWeight: "600", color: "#0f172a" }}>{u.full_name || "N/A"}</div>
                             <div style={{ fontSize: "12px", color: "#64748b" }}>{u.email}</div>
+                            {failedLogins[u.email.toLowerCase()] >= 3 && (
+                              <div style={{ fontSize: "11px", color: "#b91c1c", fontWeight: "600", marginTop: "3px" }}>
+                                {failedLogins[u.email.toLowerCase()]} failed logins in 24 hours
+                              </div>
+                            )}
                           </td>
                           <td style={{ padding: "10px 12px", textTransform: "capitalize" }}>{u.role}</td>
                           <td style={{ padding: "10px 12px" }}>

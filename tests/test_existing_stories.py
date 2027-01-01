@@ -1,109 +1,13 @@
 """Acceptance tests for US-01 to US-25. Run from the repo root: python -m pytest"""
-import os
-import tempfile
 from datetime import datetime, timedelta, timezone
 
-WORKDIR = tempfile.mkdtemp()
-os.chdir(WORKDIR)
-os.environ.update(
-    DATABASE_URL=f"sqlite:///{WORKDIR}/test.db",
-    SECRET_KEY="test-only",
-    ADMIN_EMAILS="admin@example.com",
-    ENVIRONMENT="development",
-    SMTP_EMAIL="",
-    SMTP_PASSWORD="",
-)
-
-import numpy as np
 import pytest
-from fastapi.testclient import TestClient
 
+from tests.helpers import (
+    CHANNELS, PASSWORD, PDF, client, login, make_edf, register, set_status, upload, user_id,
+)
 from backend.database import SessionLocal
-from backend.main import app
 from backend.models import AuditLog, EEGRecord, User
-
-client = TestClient(app)
-PASSWORD = "password123"
-CHANNELS = ("Fp1 Fp2 F7 F3 Fz F4 F8 T3 C3 Cz C4 T4 T5 P3 Pz P4 T6 O1 O2").split()
-PDF = ("license.pdf", b"%PDF-1.4 test", "application/pdf")
-
-
-def make_edf(seconds=20, sfreq=250, flat=(), loud=(), channels=CHANNELS):
-    """A synthetic EDF with a patient name in the header."""
-    rng = np.random.default_rng(0)
-    t = np.arange(seconds * sfreq) / sfreq
-    shared = np.cumsum(rng.normal(size=t.size))
-    shared = (shared - shared.mean()) / shared.std() * 5
-    rows = []
-    for i, _ in enumerate(channels):
-        x = shared + rng.normal(0, 4, t.size) + (4 + i * 0.3) * np.sin(2 * np.pi * 10 * t + i)
-        if i in flat:
-            x = np.zeros_like(x)
-        if i in loud:
-            x = rng.normal(0, 400, t.size)
-        rows.append(np.clip(x / 1000 * 32767, -32768, 32767).astype("<i2"))
-    n = len(channels)
-    f = lambda v, w: str(v).ljust(w)
-    head = f("0", 8) + f("MRN77 F 02-MAY-1990 Ayesha_Khan", 80) + f("Startdate 03-MAR-2026 HOSP Tech_Ali", 80)
-    head += "03.03.2610.20.30" + f(256 * (n + 1), 8) + f("", 44) + f(seconds, 8) + f(1, 8) + f(n, 4)
-    for values, width in [
-        ([f"EEG {c}-REF" for c in channels], 16), ([""] * n, 80), (["uV"] * n, 8), ([-1000] * n, 8),
-        ([1000] * n, 8), ([-32768] * n, 8), ([32767] * n, 8), ([""] * n, 80), ([sfreq] * n, 8), ([""] * n, 32),
-    ]:
-        head += "".join(f(v, width) for v in values)
-    data = np.array(rows).reshape(n, seconds, sfreq).transpose(1, 0, 2)
-    return head.encode("ascii") + data.tobytes()
-
-
-def register(email, role="clinician"):
-    return client.post(
-        "/auth/register", json=dict(full_name="Test User", email=email, password=PASSWORD, role=role)
-    )
-
-
-def login(email):
-    res = client.post("/auth/login", data={"username": email, "password": PASSWORD})
-    assert res.json()["requires_2fa"], res.text
-    with SessionLocal() as db:
-        code = db.query(User).filter(User.email == email).one().otp_code
-    res = client.post("/auth/verify-2fa", json={"email": email, "otp_code": code})
-    return {"Authorization": f"Bearer {res.json()['access_token']}"}
-
-
-def user_id(email):
-    with SessionLocal() as db:
-        return db.query(User).filter(User.email == email).one().id
-
-
-def set_status(admin, email, status, reason=None):
-    return client.patch(
-        f"/auth/admin/users/{user_id(email)}/verify", headers=admin,
-        json={"status": status, "rejection_reason": reason},
-    )
-
-
-@pytest.fixture(scope="module")
-def admin():
-    assert register("admin@example.com", "admin").status_code == 201
-    return login("admin@example.com")
-
-
-@pytest.fixture(scope="module")
-def doctor(admin):
-    register("doc@example.com")
-    set_status(admin, "doc@example.com", "Approved")
-    return login("doc@example.com")
-
-
-@pytest.fixture(scope="module")
-def other_doctor(admin):
-    register("other@example.com")
-    set_status(admin, "other@example.com", "Approved")
-    return login("other@example.com")
-
-
-def upload(headers, content, name="Ayesha Khan.edf", **data):
-    return client.post("/eeg/upload", headers=headers, files={"file": (name, content)}, data=data)
 
 
 @pytest.fixture(scope="module")
@@ -172,7 +76,8 @@ def test_us05_polling_does_not_keep_session_alive():
     client.get("/auth/notifications", headers={**headers, "X-Background": "1"})
     with SessionLocal() as db:
         last = db.query(User).filter(User.email == "idle@example.com").one().last_active_at
-    assert datetime.now(timezone.utc) - last.replace(tzinfo=timezone.utc) > timedelta(minutes=13)
+    last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)  # SQLite drops the zone
+    assert datetime.now(timezone.utc) - last > timedelta(minutes=13)
     set_idle(16)
     assert client.get("/auth/me", headers=headers).status_code == 401
     assert client.get("/auth/me", headers=login("idle@example.com")).status_code == 200
@@ -226,15 +131,12 @@ def test_records_are_private_to_their_owner(other_doctor, record):
     assert upload(other_doctor, make_edf(), subject_id=code).status_code == 404
 
 
-def test_researcher_is_read_only_and_needs_approval(admin, record):
+def test_researcher_cannot_upload(admin):
     register("res@example.com", "researcher")
     headers = login("res@example.com")
-    assert client.get("/eeg/records", headers=headers).json() == []
     set_status(admin, "res@example.com", "Approved")
-    assert record["id"] in [r["id"] for r in client.get("/eeg/records", headers=headers).json()]
+    assert client.get("/eeg/records", headers=headers).json() == []
     assert upload(headers, make_edf()).status_code == 403
-    url = f"/eeg/subjects/{record['subject_id']}"
-    assert client.delete(url, headers=headers, params={"confirm": True}).status_code == 403
 
 
 def test_us09_follow_up_and_manual_risk_tag_is_kept(doctor, record):

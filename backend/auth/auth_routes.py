@@ -78,6 +78,9 @@ class UserResponse(BaseModel):
     verified_by: Optional[int] = None
     verified_at: Optional[datetime] = None
     is_suspended: bool = False
+    clinic_id: Optional[int] = None
+    supervisor_id: Optional[int] = None
+    last_active_at: Optional[datetime] = None
     is_2fa_enabled: Optional[bool] = True
 
     model_config = ConfigDict(from_attributes=True)
@@ -102,7 +105,7 @@ class NotificationResponse(BaseModel):
 
 # ---------- Helpers ----------
 
-def add_audit(db: Session, email: str, action: str, details: str = "") -> None:
+def add_audit(db: Session, email: Optional[str], action: str, details: str = "") -> None:
     db.add(AuditLog(user_email=email, action=action, details=details))
 
 
@@ -117,8 +120,10 @@ def check_admin_allowed(email: str, db: Session) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "An Admin account already exists.")
 
 
-def check_not_suspended(user: User) -> None:
+def check_not_suspended(user: User, db: Session) -> None:
     if user.is_suspended:
+        add_audit(db, user.email, "LOGIN_BLOCKED", "Suspended account tried to sign in")
+        db.commit()
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             f"Account suspended: {user.rejection_reason or 'contact the admin.'}",
@@ -269,10 +274,10 @@ def register_user(payload: RegisterRequest, db: Session = Depends(get_db)):
         )
 
     role = payload.role.lower()
-    if role not in ["clinician", "researcher", "admin"]:
+    if role not in ["clinician", "technician", "researcher", "admin"]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid role. Choose clinician, researcher, or admin.",
+            detail="Invalid role. Choose clinician, technician, researcher, or admin.",
         )
 
     if role == "admin":
@@ -306,7 +311,7 @@ def login_user(
             detail="Invalid email or password.",
         )
 
-    check_not_suspended(user)
+    check_not_suspended(user, db)
 
     # 2FA Check
     if getattr(user, "is_2fa_enabled", False):
@@ -327,7 +332,7 @@ def verify_2fa(payload: Verify2FARequest, db: Session = Depends(get_db)):
     invalid = HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid verification code.")
     if not user or not user.otp_code:
         raise invalid
-    check_not_suspended(user)
+    check_not_suspended(user, db)
 
     if not secrets.compare_digest(user.otp_code.encode(), payload.otp_code.strip().encode()):
         user.otp_attempts = (user.otp_attempts or 0) + 1
@@ -384,7 +389,7 @@ def google_login(payload: GoogleLoginRequest, db: Session = Depends(get_db)):
         )
 
     role = payload.role.lower()
-    if role not in ["clinician", "researcher", "admin"]:
+    if role not in ["clinician", "technician", "researcher", "admin"]:
         role = "clinician"
 
     try:
@@ -394,6 +399,8 @@ def google_login(payload: GoogleLoginRequest, db: Session = Depends(get_db)):
             google_client_id,
         )
     except ValueError:
+        add_audit(db, None, "LOGIN_FAILED", "Invalid Google token")
+        db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid Google token.",
@@ -427,7 +434,7 @@ def google_login(payload: GoogleLoginRequest, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(user)
 
-    check_not_suspended(user)
+    check_not_suspended(user, db)
 
     # 2FA Check for Google Login
     if getattr(user, "is_2fa_enabled", False):
