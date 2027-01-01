@@ -2,7 +2,6 @@
 import csv
 import io
 from datetime import date, datetime, time, timedelta, timezone
-from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -10,8 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from backend import storage
 from backend.access import is_approved
-from backend.auth.auth_routes import LICENSE_DIR, add_audit, require_admin
+from backend.auth.auth_routes import add_audit, require_admin
 from backend.auth.security import get_current_user
 from backend.database import get_db
 from backend.governance.report_settings import active_template, model_checksum
@@ -19,7 +19,6 @@ from backend.models import AuditLog, Clinic, EEGRecord, ReportTemplate, User
 
 router = APIRouter(tags=["System Governance (US-26 to US-30)"])
 
-STORAGE_DIRS = [Path("uploads"), LICENSE_DIR]
 EXPORT_LIMIT = 50_000
 
 
@@ -42,13 +41,6 @@ def failed_logins_by_account(db: Session = Depends(get_db), admin: User = Depend
     return {email: count for email, count in rows if email}
 
 
-def storage_bytes() -> int:
-    return sum(
-        path.stat().st_size for folder in STORAGE_DIRS if folder.exists()
-        for path in folder.rglob("*") if path.is_file()
-    )
-
-
 @router.get("/admin/analytics")
 def system_analytics(db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     """US-27: live platform counters."""
@@ -63,7 +55,7 @@ def system_analytics(db: Session = Depends(get_db), admin: User = Depends(requir
         "screenings_processed": records.filter(EEGRecord.screened_at.is_not(None)).count(),
         "screenings_failed": records.filter(EEGRecord.processing_status == "failed").count(),
         "recordings_total": records.count(),
-        "storage_bytes": storage_bytes(),
+        "storage_bytes": storage.total_bytes(),
     }
 
 

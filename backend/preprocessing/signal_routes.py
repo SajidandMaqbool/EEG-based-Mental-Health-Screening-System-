@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from backend import storage
 from backend.access import can_modify_record, get_record_or_404, require_analyst
 from backend.database import get_db
 from backend.ml.screening import output_path, run_preprocessing, source_path
@@ -22,8 +23,8 @@ def run_full_preprocessing_pipeline(
     """Returns the saved pipeline report, or runs US-16 to US-20 the first time."""
     record = get_record_or_404(record_id, db, current_user)
     report = record.preprocessing_report
-    if not report or not output_path(record).exists():
-        if not source_path(record).exists():
+    if not report or not storage.ensure_local(output_path(record)):
+        if not storage.ensure_local(source_path(record)):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "The EEG file is not available.")
         try:
             report = run_preprocessing(record)

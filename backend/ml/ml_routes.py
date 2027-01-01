@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from backend import storage
 from backend.access import can_modify_record, get_record_or_404, require_analyst
 from backend.database import get_db
 from backend.governance.report_settings import report_stamp
@@ -27,11 +28,11 @@ def predict_record(
     record = get_record_or_404(record_id, db, current_user)
     result = record.analysis_result
     if not result:
-        if not source_path(record).exists():
+        if not storage.ensure_local(source_path(record)):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "The EEG file is not available.")
         try:
             report = None
-            if not output_path(record).exists():
+            if not storage.ensure_local(output_path(record)):
                 report = run_preprocessing(record)
             result = {**run_screening(record), **report_stamp(db)}
         except InvalidSignalError as exc:

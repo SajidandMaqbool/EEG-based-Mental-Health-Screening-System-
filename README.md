@@ -142,9 +142,12 @@ npm install && npm run dev
 - Existing databases are upgraded at startup. To clean EEG files uploaded before header anonymization existed, run `python -m backend.preprocessing.anonymizer` once.
 - Tests: `pip install -r requirements-dev.txt && python -m pytest`
 
+## Deploy to AWS
+
+See [deploy/README.md](deploy/README.md). One EC2 server runs the Docker Compose stack; files and daily backups go to an encrypted S3 bucket.
+
 ## Known Limits
 
-- Storage is measured on the server disk. AWS S3 is not connected yet.
 - CSV/TXT files can be stored but not screened, because they have no sampling rate.
 - The XGBoost model has no recorded dataset or accuracy, and the risk cut-offs (40% and 70%) are not clinically validated.
 - The model uses filtered data without ICA, matching the original prediction code. Biomarkers use the ICA-cleaned signal.
