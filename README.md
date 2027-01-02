@@ -176,6 +176,7 @@ See [deploy/README.md](deploy/README.md). One EC2 server runs the Docker Compose
 
 - CSV/TXT files can be stored but not screened, because they have no sampling rate.
 - XGBoost reaches 84.6% balanced accuracy (95% interval 76-92) and SVM 85.7% (78-93) on unseen people, measured on 61 people from one hospital. They were not tested on another hospital or device.
+- ResNet18 reaches 84.4% balanced accuracy (74-93) on 55 people. 13 recordings, all from healthy people, had no clean section and were left out, so this result can be one-sided. The channel rule behind this was corrected later, and the evaluation was not repeated.
 - Each of these scores averages the recordings of a person. The application scores one recording at a time.
 - The risk cut-offs (40% and 70%) are not clinically validated.
 - The models need all 19 channels of the 10-20 system. A recording without one of them gets an error and no score.
