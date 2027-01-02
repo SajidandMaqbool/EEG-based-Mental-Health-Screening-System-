@@ -17,6 +17,7 @@ SETTINGS = {
     "frequency_hz": [0.5, 45.0],
     "frequency_step_hz": 0.5,
     "reject_above_uv": 200.0,  # Larger values are movement, not EEG
+    "reject_channels": "channels of the image grid",
     "stft": {"window": "hann", "window_seconds": 2, "overlap": 0.875},
     "cwt": {"wavelet": "morlet", "cycles": "half the frequency, at least 1", "time_step_samples": 32},
     "range_db": 40.0,
@@ -28,15 +29,26 @@ GRID_CHANNELS = ["F7", "F3", "FZ", "F4", "F8", "T3", "T4", "T5", "T6"]
 NEW_NAMES = {"T7": "T3", "T8": "T4", "P7": "T5", "P8": "T6"}  # 10-10 names of the same positions
 
 
-def load_clean(path) -> tuple[np.ndarray, float, list[str]]:
-    raw = mne.io.read_raw_fif(path, preload=True, verbose=False)
-    names = [raw.ch_names[i] for i in mne.pick_types(raw.info, eeg=True)]
-    return raw.get_data(picks="eeg") * 1e6, float(raw.info["sfreq"]), names
-
-
 def standard_name(name: str) -> str:
     clean = clean_channel_name(name)
     return NEW_NAMES.get(clean, clean)
+
+
+def check_channels(names: list[str]) -> None:
+    missing = [name for name in GRID_CHANNELS if name not in names]
+    if missing:
+        raise InvalidSignalError(f"The image grid needs these missing channels: {', '.join(missing)}")
+
+
+def load_clean(path) -> tuple[np.ndarray, float, list[str]]:
+    """Only the grid channels. Noise on a channel that is not in the image must not reject a section."""
+    raw = mne.io.read_raw_fif(path, preload=True, verbose=False)
+    found = {}
+    for name in raw.ch_names:
+        found.setdefault(standard_name(name), name)
+    check_channels(list(found))
+    data = raw.get_data(picks=[found[name] for name in GRID_CHANNELS]) * 1e6
+    return data, float(raw.info["sfreq"]), list(GRID_CHANNELS)
 
 
 def split_epochs(data: np.ndarray, sfreq: float) -> np.ndarray:
@@ -62,11 +74,14 @@ def _scale(power: np.ndarray) -> np.ndarray:
 def build_stft(epochs: np.ndarray, sfreq: float) -> np.ndarray:
     """US-31: Short-Time Fourier Transform."""
     window = int(SETTINGS["stft"]["window_seconds"] * sfreq)
-    freqs, _, values = stft(
-        epochs, sfreq, window=SETTINGS["stft"]["window"], nperseg=window, noverlap=int(window * SETTINGS["stft"]["overlap"])
-    )
     low, high = SETTINGS["frequency_hz"]
-    return _scale(np.abs(values[:, :, (freqs >= low) & (freqs <= high)]) ** 2)
+    power = []
+    for epoch in epochs:  # One at a time keeps memory low for long recordings
+        freqs, _, values = stft(
+            epoch, sfreq, window=SETTINGS["stft"]["window"], nperseg=window, noverlap=int(window * SETTINGS["stft"]["overlap"])
+        )
+        power.append(np.abs(values[:, (freqs >= low) & (freqs <= high)]) ** 2)
+    return _scale(np.array(power))
 
 
 def build_cwt(epochs: np.ndarray, sfreq: float) -> np.ndarray:
@@ -76,7 +91,7 @@ def build_cwt(epochs: np.ndarray, sfreq: float) -> np.ndarray:
     step = SETTINGS["cwt"]["time_step_samples"]
     power = [
         mne.time_frequency.tfr_array_morlet(e[None], sfreq, freqs, n_cycles=cycles, output="power", decim=step, verbose=False)[0]
-        for e in epochs  # One at a time keeps memory low for long recordings
+        for e in epochs
     ]
     return _scale(np.array(power))
 
@@ -86,11 +101,14 @@ def frequencies() -> np.ndarray:
     return np.arange(low, high + step / 2, step)
 
 
+BUILDERS = {"stft": build_stft, "cwt": build_cwt}
+
+
 def build_images(method: str, data: np.ndarray, sfreq: float) -> tuple[np.ndarray, dict]:
     """Returns the images and a record of how they were made."""
     epochs = split_epochs(data, sfreq)
     clean = keep_clean(epochs)
-    images = {"stft": build_stft, "cwt": build_cwt}[method](clean, sfreq)
+    images = BUILDERS[method](clean, sfreq)
     return images, {
         "method": method, **SETTINGS[method],
         **{k: v for k, v in SETTINGS.items() if k not in METHODS},
@@ -101,9 +119,7 @@ def build_images(method: str, data: np.ndarray, sfreq: float) -> tuple[np.ndarra
 def build_grid(images: np.ndarray, channel_names: list[str]) -> np.ndarray:
     """US-33: one 224 x 224 x 3 image for each epoch. Low frequencies are at the bottom."""
     names = [standard_name(name) for name in channel_names]
-    missing = [name for name in GRID_CHANNELS if name not in names]
-    if missing:
-        raise InvalidSignalError(f"The image grid needs these missing channels: {', '.join(missing)}")
+    check_channels(names)
     tiles = images[:, [names.index(name) for name in GRID_CHANNELS], ::-1]
     grids = []
     for epoch in tiles:

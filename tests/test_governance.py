@@ -120,8 +120,8 @@ def test_us30_result_carries_active_release(admin, doctor):
     second = upload(doctor, make_edf()).json()["id"]
     result = lambda rid: client.post(f"/ml/records/{rid}/predict", headers=doctor).json()["screening_result"]
     assert result(second)["disclaimer"] == new["disclaimer"]
-    assert result(first)["model_version"] == "XGBoost v1.0"  # Old results keep their own release
+    assert result(first)["model_version"] == "XGBoost + SVM v2.0"  # Old results keep their own release
     templates = client.get("/admin/report-templates", headers=admin).json()
-    old = next(t for t in templates if t["model_version"] == "XGBoost v1.0")
+    old = next(t for t in templates if t["model_version"] == "XGBoost + SVM v2.0")
     client.post(f"/admin/report-templates/{old['id']}/activate", headers=admin)
-    assert client.get("/report-settings/active", headers=doctor).json()["model_version"] == "XGBoost v1.0"
+    assert client.get("/report-settings/active", headers=doctor).json()["model_version"] == "XGBoost + SVM v2.0"

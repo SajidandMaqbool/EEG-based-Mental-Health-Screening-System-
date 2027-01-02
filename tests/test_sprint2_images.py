@@ -50,6 +50,17 @@ def test_tid31_only_clean_epochs():
         sp.build_images("stft", data * 100, FS)
 
 
+def test_tid31_noise_outside_the_grid_is_ignored(tmp_path, monkeypatch):
+    """The dataset has extra channels such as A2-A1. They must not reject a whole recording."""
+    from backend.preprocessing import signal_pipeline
+
+    monkeypatch.setattr(signal_pipeline, "PREPROCESSED_DIR", tmp_path)
+    (tmp_path / "a.edf").write_bytes(make_edf(channels=(*CHANNELS, "A2-A1", "23A-23R"), loud=(19, 20)))
+    signal_pipeline.preprocess_eeg_file(str(tmp_path / "a.edf"), "a")
+    data, sfreq, names = sp.load_clean(signal_pipeline.clean_file_path("a"))
+    assert names == sp.GRID_CHANNELS and sp.build_images("stft", data, sfreq)[1]["epochs_rejected"] == 0
+
+
 def test_tid31_created_after_upload_and_tid32_separate(doctor):
     record = upload(doctor, make_edf(seconds=60)).json()
     assert [n.rsplit("_", 1)[1] for n in saved_files(record)] == ["stft.npz"]  # Background job
@@ -75,7 +86,8 @@ def test_tid33_missing_channel_is_named(doctor):
     record = upload(doctor, make_edf(channels=channels)).json()
     res = images_of(record, doctor)
     assert res.status_code == 400 and "F7" in res.json()["detail"]
-    assert client.get("/eeg/records", headers=doctor).json()[0]["processing_status"] == "completed"
+    saved = client.get("/eeg/records", headers=doctor).json()[0]
+    assert saved["processing_status"] == "failed" and "F7" in saved["processing_error"]  # US-36 needs all 19
 
 
 def approve(folder, **changes):
@@ -159,10 +171,13 @@ def test_cnn_training_run(tmp_path, monkeypatch):
     for g, group in enumerate(("H", "MDD")):
         for s in range(1, 5):
             (data / f"{group} S{s} EC.edf").write_bytes(recording(10 * g + s, 4 + 2 * g))
-    record = train_cnn.main([str(data), "--out", str(tmp_path / "out"), "--folds", "2", "--rounds", "1", "--images", "2", "--no-pretrained"])
+    run = [str(data), "--out", str(tmp_path / "out"), "--folds", "2", "--rounds", "1", "--images", "2", "--no-pretrained"]
+    record = train_cnn.main(run)
     assert set(record["comparison"]) == {"stft", "cwt"} and record["approved"] is False
     assert cnn.evaluation() is None  # Off until a person approves it
     path = cnn.MODEL_DIR / "evaluation.json"
     path.write_text(json.dumps({**record, "approved": True}))
     assert cnn.screen(lambda method: np.zeros((2, 224, 224, 3)))["available"] is True
     assert "| CWT |" in (tmp_path / "out" / "cnn_report.md").read_text()
+    monkeypatch.setattr(train_cnn, "recording_grids", lambda *_: pytest.fail("A finished recording was calculated again"))
+    assert train_cnn.main(run)["comparison"] == record["comparison"]  # A second run continues from the saved images

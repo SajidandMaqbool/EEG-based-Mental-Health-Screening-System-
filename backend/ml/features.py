@@ -3,10 +3,17 @@
 Every feature is a ratio or a log-ratio, so it does not depend on the amplifier gain.
 """
 import numpy as np
-from scipy.signal import coherence
+from scipy.signal import coherence, welch
 
-from backend.ml.predictor import BANDS, _welch
 from backend.preprocessing.signal_pipeline import InvalidSignalError, clean_channel_name, read_raw, resample_and_filter
+
+BANDS = {
+    "delta": (0.5, 4),
+    "theta": (4, 8),
+    "alpha": (8, 13),
+    "beta": (13, 30),
+    "gamma": (30, 45),
+}
 
 CHANNELS = "FP1 FP2 F7 F3 FZ F4 F8 T3 C3 CZ C4 T4 T5 P3 PZ P4 T6 O1 O2".split()
 NEW_NAMES = {"T7": "T3", "T8": "T4", "P7": "T5", "P8": "T6"}  # 10-10 names of the same positions
@@ -24,6 +31,10 @@ FEATURES = (
     + [f"{region}_{name}" for region in REGIONS for name in ("mobility", "complexity")]
     + [f"coherence_{band}" for band in BANDS]
 )
+
+
+def _welch(data: np.ndarray, sfreq: float) -> tuple[np.ndarray, np.ndarray]:
+    return welch(data, fs=sfreq, nperseg=min(int(sfreq * 2), data.shape[1]), axis=-1)
 
 
 def load_signal(path) -> tuple[np.ndarray, float]:

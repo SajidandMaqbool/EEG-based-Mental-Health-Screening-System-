@@ -1,35 +1,10 @@
-from pathlib import Path
 import mne
 import numpy as np
-import pandas as pd
-import xgboost as xgb
-from scipy.signal import butter, coherence, sosfiltfilt, welch
+from scipy.signal import butter, coherence, sosfiltfilt
 
-from backend.preprocessing.signal_pipeline import clean_channel_name, read_raw, resample_and_filter
-
-ML_DIR = Path(__file__).parent
-MODEL_PATH = ML_DIR / "xgb_eeg_model.json"
-
-FEATURE_NAMES = [
-    "delta_mean",
-    "delta_std",
-    "theta_mean",
-    "theta_std",
-    "alpha_mean",
-    "alpha_std",
-    "beta_mean",
-    "beta_std",
-    "gamma_mean",
-    "gamma_std",
-]
-
-BANDS = {
-    "delta": (0.5, 4),
-    "theta": (4, 8),
-    "alpha": (8, 13),
-    "beta": (13, 30),
-    "gamma": (30, 45),
-}
+from backend.ml.classifiers import classify
+from backend.ml.features import BANDS, _welch, extract_features
+from backend.preprocessing.signal_pipeline import clean_channel_name
 
 # Standard 10-20 homologous inter-hemispheric channel pairs (Left, Right)
 INTERHEMISPHERIC_PAIRS = [
@@ -44,21 +19,6 @@ INTERHEMISPHERIC_PAIRS = [
     ("P7", "P8"),
     ("O1", "O2"),
 ]
-
-_model = None
-
-
-def _load_model():
-    global _model
-    if _model is None:
-        if not MODEL_PATH.exists():
-            raise FileNotFoundError(
-                "Model file missing! Put xgb_eeg_model.json in backend/ml/."
-            )
-        _model = xgb.XGBClassifier()
-        _model.load_model(str(MODEL_PATH))
-    return _model
-
 
 def _bandpass_filter(data: np.ndarray, low: float, high: float, sfreq: float, order: int = 4) -> np.ndarray:
     nyq = 0.5 * sfreq
@@ -217,33 +177,6 @@ def extract_spectral_coherence(data: np.ndarray, sfreq: float, ch_names: list[st
     }
 
 
-def _band_powers(psd: np.ndarray, freqs: np.ndarray) -> dict[str, np.ndarray]:
-    return {
-        band: np.mean(psd[:, (freqs >= low) & (freqs <= high)], axis=1)
-        for band, (low, high) in BANDS.items()
-    }
-
-
-def _welch(data: np.ndarray, sfreq: float) -> tuple[np.ndarray, np.ndarray]:
-    return welch(data, fs=sfreq, nperseg=min(int(sfreq * 2), data.shape[1]), axis=-1)
-
-
-def extract_model_features(file_path: str) -> dict:
-    """
-    The 10 absolute PSD features for XGBoost, in V^2/Hz.
-
-    The model was trained on filtered data WITHOUT ICA or channel repair, so its input
-    must keep exactly this recipe. Change it only together with retraining the model.
-    """
-    raw = resample_and_filter(read_raw(file_path))
-    freqs, psd = _welch(raw.get_data(), raw.info["sfreq"])
-    features = {}
-    for band, power in _band_powers(psd, freqs).items():
-        features[f"{band}_mean"] = float(np.mean(power))
-        features[f"{band}_std"] = float(np.std(power))
-    return features
-
-
 def extract_psd_table(psd: np.ndarray, freqs: np.ndarray) -> list[dict]:
     """US-21: absolute (uV^2) and relative (%) power per band, integrated over the PSD."""
     step = float(freqs[1] - freqs[0])
@@ -282,19 +215,17 @@ def extract_biomarkers(clean_path: str) -> dict:
 
 
 def predict_eeg_file(file_path: str, clean_path: str) -> dict:
-    model = _load_model()
-    features = extract_model_features(file_path)
-    X = pd.DataFrame([features])[FEATURE_NAMES]
-    probs = model.predict_proba(X)[0]
-    pred = int(np.argmax(probs))
+    """The risk score comes from XGBoost. The SVM probability is stored next to it (US-36)."""
+    features = extract_features(file_path)
+    models = classify(features)
+    mdd = models["xgboost"]["probability"]
+    pred = int(mdd >= 0.5)
     return {
         "prediction": pred,
         "label": "MDD (Depression Risk)" if pred == 1 else "Healthy Control",
-        "confidence": round(float(probs[pred]) * 100, 2),
-        "probabilities": {
-            "healthy": round(float(probs[0]) * 100, 2),
-            "mdd": round(float(probs[1]) * 100, 2),
-        },
+        "confidence": round(100 * max(mdd, 1 - mdd), 2),
+        "probabilities": {"healthy": round(100 * (1 - mdd), 2), "mdd": round(100 * mdd, 2)},
+        "models": models,
         "features": features,
         **extract_biomarkers(clean_path),
     }

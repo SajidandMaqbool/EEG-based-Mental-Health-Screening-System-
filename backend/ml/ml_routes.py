@@ -36,7 +36,7 @@ def predict_record(
     """Returns the saved screening. It is calculated the first time and after a model change (US-35)."""
     record = get_record_or_404(record_id, db, current_user)
     result = record.analysis_result
-    if result and result.get("model_checksum", model_checksum()) != model_checksum():
+    if result and result.get("model_checksum") != model_checksum():
         result = None
     if not result:
         if not storage.ensure_local(source_path(record)):

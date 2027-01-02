@@ -1,0 +1,199 @@
+{
+ "dataset": "MDD Patients and Healthy Controls EEG Data (Mumtaz, 2016), doi.org/10.6084/m9.figshare.4244171",
+ "people": {
+  "mdd": 32,
+  "healthy": 29
+ },
+ "recordings": 115,
+ "level": "One score per person: the average of the recordings of that person",
+ "created": "2027-01-02 11:01 UTC",
+ "commit": "5219e52",
+ "seed": 42,
+ "folds": 5,
+ "repeats": 5,
+ "features": [
+  "frontal_delta_relative",
+  "frontal_theta_relative",
+  "frontal_alpha_relative",
+  "frontal_beta_relative",
+  "frontal_gamma_relative",
+  "central_delta_relative",
+  "central_theta_relative",
+  "central_alpha_relative",
+  "central_beta_relative",
+  "central_gamma_relative",
+  "temporal_delta_relative",
+  "temporal_theta_relative",
+  "temporal_alpha_relative",
+  "temporal_beta_relative",
+  "temporal_gamma_relative",
+  "parietal_delta_relative",
+  "parietal_theta_relative",
+  "parietal_alpha_relative",
+  "parietal_beta_relative",
+  "parietal_gamma_relative",
+  "occipital_delta_relative",
+  "occipital_theta_relative",
+  "occipital_alpha_relative",
+  "occipital_beta_relative",
+  "occipital_gamma_relative",
+  "alpha_asymmetry_F3_F4",
+  "alpha_asymmetry_F7_F8",
+  "alpha_asymmetry_C3_C4",
+  "alpha_asymmetry_T3_T4",
+  "alpha_asymmetry_P3_P4",
+  "alpha_asymmetry_O1_O2",
+  "frontal_mobility",
+  "frontal_complexity",
+  "central_mobility",
+  "central_complexity",
+  "temporal_mobility",
+  "temporal_complexity",
+  "parietal_mobility",
+  "parietal_complexity",
+  "occipital_mobility",
+  "occipital_complexity",
+  "coherence_delta",
+  "coherence_theta",
+  "coherence_alpha",
+  "coherence_beta",
+  "coherence_gamma"
+ ],
+ "settings": {
+  "XGBoost": {
+   "max_depth": 2,
+   "min_child_weight": 1
+  },
+  "SVM": {
+   "svc__C": 1,
+   "svc__gamma": "scale"
+  }
+ },
+ "versions": {
+  "python": "3.15.2",
+  "sklearn": "1.10.0",
+  "xgboost": "3.4.1",
+  "numpy": "2.5.5"
+ },
+ "metrics": {
+  "XGBoost": {
+   "accuracy": {
+    "value": 0.8491803278688523,
+    "low": 0.7639344262295082,
+    "high": 0.9213114754098359
+   },
+   "balanced_accuracy": {
+    "value": 0.846228448275862,
+    "low": 0.7609752155172413,
+    "high": 0.9188604525862069
+   },
+   "sensitivity": {
+    "value": 0.90625,
+    "low": 0.80625,
+    "high": 0.9814062499999998
+   },
+   "specificity": {
+    "value": 0.7862068965517242,
+    "low": 0.6482758620689655,
+    "high": 0.9105172413793102
+   },
+   "auc": {
+    "value": 0.9077586206896553,
+    "low": 0.8346821120689655,
+    "high": 0.9644719827586208
+   }
+  },
+  "SVM": {
+   "accuracy": {
+    "value": 0.8590163934426229,
+    "low": 0.7836065573770492,
+    "high": 0.9311475409836065
+   },
+   "balanced_accuracy": {
+    "value": 0.8568965517241379,
+    "low": 0.779375,
+    "high": 0.9301966594827585
+   },
+   "sensitivity": {
+    "value": 0.9,
+    "low": 0.81234375,
+    "high": 0.96875
+   },
+   "specificity": {
+    "value": 0.8137931034482758,
+    "low": 0.6827586206896552,
+    "high": 0.9379310344827587
+   },
+   "auc": {
+    "value": 0.9243534482758621,
+    "low": 0.8534482758620691,
+    "high": 0.9808297413793102
+   }
+  },
+  "Baseline": {
+   "accuracy": {
+    "value": 0.5245901639344263,
+    "low": 0.5245901639344263,
+    "high": 0.5245901639344263
+   },
+   "balanced_accuracy": {
+    "value": 0.5,
+    "low": 0.5,
+    "high": 0.5
+   },
+   "sensitivity": {
+    "value": 1.0,
+    "low": 1.0,
+    "high": 1.0
+   },
+   "specificity": {
+    "value": 0.0,
+    "low": 0.0,
+    "high": 0.0
+   },
+   "auc": {
+    "value": 0.49892241379310337,
+    "low": 0.4381357758620689,
+    "high": 0.5641163793103448
+   }
+  }
+ },
+ "file_split": {
+  "accuracy": {
+   "value": 0.8688524590163934,
+   "low": 0.7868852459016393,
+   "high": 0.9508196721311475
+  },
+  "balanced_accuracy": {
+   "value": 0.865301724137931,
+   "low": 0.7790544181034482,
+   "high": 0.9482758620689655
+  },
+  "sensitivity": {
+   "value": 0.9375,
+   "low": 0.84375,
+   "high": 1.0
+  },
+  "specificity": {
+   "value": 0.7931034482758621,
+   "low": 0.6551724137931034,
+   "high": 0.9310344827586207
+  },
+  "auc": {
+   "value": 0.915948275862069,
+   "low": 0.841540948275862,
+   "high": 0.9709321120689656
+  }
+ },
+ "not_used": [
+  "6921959_H S15 EO.edf: same signal as 6921143_H S15 EO.edf, not used",
+  "H S30 EC.edf: same signal as H S27 EC.edf, not used",
+  "H S30 EO.edf: same signal as H S27 EO.edf, not used",
+  "MDD S34 EC.edf: same signal as MDD S33 EC.edf, not used",
+  "MDD S34 EO.edf: same signal as MDD S33 EO.edf, not used"
+ ],
+ "sha256": {
+  "xgboost_model.json": "d23dcd67b34b21e7d6ccf5622e318bf7296b9ae8329f3f78e91fb97bb581344c",
+  "svm_model.joblib": "bbc378fede95e6299c0b34ab595d28e2ec28af7b2aaa8d505ba853c7b08aebab"
+ }
+}
