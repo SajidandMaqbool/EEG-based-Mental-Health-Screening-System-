@@ -26,3 +26,7 @@ private_licenses/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Model training data and results
+training/data/
+training/output/
