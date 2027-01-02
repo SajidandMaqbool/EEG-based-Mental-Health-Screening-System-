@@ -305,8 +305,8 @@ function Guide() {
                 extraction.
               </div>
               <div style={stepBox}>
-                <strong>Step 3 — AI Screening & Report:</strong> Spectral band-power
-                features are passed to our trained ML model to produce a risk indicator
+                <strong>Step 3 — AI Screening & Report:</strong> Band power,
+                asymmetry, Hjorth and coherence features are passed to our trained models to produce a risk indicator
                 (Low / Moderate / High) with confidence scores for clinician review.
               </div>
             </div>

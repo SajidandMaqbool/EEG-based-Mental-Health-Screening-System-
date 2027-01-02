@@ -43,7 +43,7 @@ A secure, modular full-stack web application for the **MindPulse** EEG-based men
 - **US-20 (Bad Channel Interpolation):** Statistical variance detection and spherical spline reconstruction for noisy/faulty channels.
 
 ### ML Screening & Biomarker Feature Extraction Engine (US-21 – US-25 — Maryam Tariq)
-- **US-21 (XGBoost MDD Prediction):** Automated screening classification using an XGBoost model trained on 10 EEG Power Spectral Density (PSD) features across Delta, Theta, Alpha, Beta, and Gamma bands, returning predicted risk label (`Healthy Control` / `MDD (Depression Risk)`), confidence percentage, and class probabilities.
+- **US-21 (XGBoost MDD Prediction):** Automated screening classification using an XGBoost model trained on 46 EEG features (relative band power, alpha asymmetry, Hjorth parameters and coherence), returning predicted risk label (`Healthy Control` / `MDD (Depression Risk)`), confidence percentage, and class probabilities.
 - **US-22 (Differential Entropy — DE):** Sub-band complexity extraction across five frequency bands (Delta 0.5–4 Hz, Theta 4–8 Hz, Alpha 8–13 Hz, Beta 13–30 Hz, Gamma 30–45 Hz) using the Gaussian assumption $DE = \frac{1}{2} \ln(2 \pi e \sigma^2)$, displaying mean and standard deviation cards in `MLPredictionPanel`.
 - **US-23 (Hjorth Parameters):** Time-domain waveform dynamics calculation (`Activity`, `Mobility`, and `Complexity`) across every EEG channel using first and second signal derivatives, with per-channel arrays and summary metrics rendered in the dashboard.
 - **US-24 (Frontal Alpha Asymmetry — FAA):** Automatic clinical biomarker calculation comparing left-vs-right frontal electrode pairs (`F3/F4` and `F7/F8`) in the Alpha band (8–13 Hz) via $FAA = \ln(P_{\alpha,\text{Right}}) - \ln(P_{\alpha,\text{Left}})$, including a mean FAA index and clinical risk interpretation.
@@ -87,7 +87,9 @@ EEG-based-Mental-Health-Screening-System-/
 │   ├── ml/
 │   │   ├── __init__.py
 │   │   ├── predictor.py        # XGBoost inference & biomarker engine (US-21 to US-25)
-│   │   └── xgb_eeg_model.json  # Trained XGBoost model (10 PSD features)
+│   │   ├── features.py         # The 46 model features, used by training and screening
+│   │   ├── classifiers.py      # XGBoost and SVM probabilities (US-36)
+│   │   └── models/             # Both model files and evaluation.json
 │   ├── preprocessing/
 │   │   ├── __init__.py
 │   │   ├── eeg_routes.py       # Single/Batch EEG upload, PII anonymization, US-15 async queue & status
@@ -151,6 +153,7 @@ python -m training.train_models "D:\path\to\the\EDF\folder"
 ```
 
 It trains XGBoost and SVM on eyes-closed and eyes-open recordings and writes the models and `report.md` to `training/output/`.
+To use new models, copy `xgboost_model.json` and `svm_model.joblib` to `backend/ml/models/` and update `evaluation.json` there, including both SHA-256 values.
 Repeated recordings are removed, and all recordings of a person stay in the same fold. Never commit the EEG files.
 
 ### ResNet18 on EEG images (US-34)
@@ -171,5 +174,8 @@ See [deploy/README.md](deploy/README.md). One EC2 server runs the Docker Compose
 ## Known Limits
 
 - CSV/TXT files can be stored but not screened, because they have no sampling rate.
-- The XGBoost model has no recorded dataset or accuracy, and the risk cut-offs (40% and 70%) are not clinically validated.
-- The model uses filtered data without ICA, matching the original prediction code. Biomarkers use the ICA-cleaned signal.
+- XGBoost reaches 84.6% balanced accuracy (95% interval 76-92) and SVM 85.7% (78-93) on unseen people, measured on 61 people from one hospital. They were not tested on another hospital or device.
+- Each of these scores averages the recordings of a person. The application scores one recording at a time.
+- The risk cut-offs (40% and 70%) are not clinically validated.
+- The models need all 19 channels of the 10-20 system. A recording without one of them gets an error and no score.
+- The models use filtered data without ICA, the same as in training. Biomarkers use the ICA-cleaned signal.

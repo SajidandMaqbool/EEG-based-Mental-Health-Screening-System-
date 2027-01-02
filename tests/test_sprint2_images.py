@@ -75,7 +75,8 @@ def test_tid33_missing_channel_is_named(doctor):
     record = upload(doctor, make_edf(channels=channels)).json()
     res = images_of(record, doctor)
     assert res.status_code == 400 and "F7" in res.json()["detail"]
-    assert client.get("/eeg/records", headers=doctor).json()[0]["processing_status"] == "completed"
+    saved = client.get("/eeg/records", headers=doctor).json()[0]
+    assert saved["processing_status"] == "failed" and "F7" in saved["processing_error"]  # US-36 needs all 19
 
 
 def approve(folder, **changes):

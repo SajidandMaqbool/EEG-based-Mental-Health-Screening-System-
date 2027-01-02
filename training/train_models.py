@@ -31,7 +31,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 from xgboost import XGBClassifier
 
-from training.features import FEATURES, extract_features
+from backend.ml.features import FEATURES, extract_features
 
 SEED = 42
 FILE_NAME = re.compile(r"(?<![A-Z])(MDD|H)[ _]*S(\d+)[ _]+(EC|EO)\b", re.IGNORECASE)
@@ -86,7 +86,7 @@ def fit(name: str, x, y, groups):
     """Chooses settings inside the training people only, then adds probabilities."""
     model, grid = models()[name]
     splits = list(StratifiedGroupKFold(3, shuffle=True, random_state=SEED).split(x, y, groups))
-    search = GridSearchCV(model, grid, scoring="balanced_accuracy", cv=splits, n_jobs=-1).fit(x, y)
+    search = GridSearchCV(model, grid, scoring="balanced_accuracy", cv=splits).fit(x, y)
     if name == "XGBoost":
         return search.best_estimator_, search.best_params_
     from sklearn.calibration import CalibratedClassifierCV

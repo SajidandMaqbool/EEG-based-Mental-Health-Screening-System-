@@ -74,7 +74,7 @@ function MLPredictionPanel({ recordId }) {
             ML Screening & MDD Prediction (US-21+ to US-25)
           </h3>
           <p style={{ margin: "4px 0 0", color: "#64748b", fontSize: "13px" }}>
-            XGBoost classifier with Band Powers, Differential Entropy, Hjorth Parameters, FAA & Spectral Coherence • Selected Record ID:{" "}
+            XGBoost and SVM classifiers with Band Powers, Differential Entropy, Hjorth Parameters, FAA & Spectral Coherence • Selected Record ID:{" "}
             <strong>{recordId || "None"}</strong>
           </p>
         </div>
@@ -219,6 +219,38 @@ function MLPredictionPanel({ recordId }) {
               </div>
             </div>
           </div>
+
+          {/* US-36: probability of each classifier and its recorded evaluation */}
+          {screening.models && (
+            <div style={{ marginTop: "14px", overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px", textAlign: "left" }}>
+                <thead>
+                  <tr style={{ background: "#f8fafc", color: "#475569" }}>
+                    <th style={{ padding: "8px 12px" }}>Model (US-36)</th>
+                    <th style={{ padding: "8px 12px" }}>MDD probability</th>
+                    <th style={{ padding: "8px 12px" }}>Balanced accuracy in evaluation (95% interval)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[["xgboost", "XGBoost"], ["svm", "SVM"]].map(([key, name]) => {
+                    const { probability, balanced_accuracy: score } = screening.models[key];
+                    return (
+                      <tr key={key} style={{ borderTop: "1px solid #e2e8f0" }}>
+                        <td style={{ padding: "8px 12px", fontWeight: "600" }}>{name}</td>
+                        <td style={{ padding: "8px 12px" }}>{(100 * probability).toFixed(1)}%</td>
+                        <td style={{ padding: "8px 12px" }}>
+                          {(100 * score.value).toFixed(1)}% ({(100 * score.low).toFixed(0)}–{(100 * score.high).toFixed(0)}%)
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <p style={{ margin: "6px 0 0", fontSize: "12px", color: "#64748b" }}>
+                The risk result above uses XGBoost. Evaluation: 61 people from one hospital.
+              </p>
+            </div>
+          )}
 
           {/* US-30: AI release and disclaimer this result was produced with */}
           <p style={{ margin: "14px 0 0", fontSize: "12px", color: "#475569", lineHeight: "1.5" }}>

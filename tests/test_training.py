@@ -8,7 +8,7 @@ import pytest
 from xgboost import XGBClassifier
 
 from tests.helpers import CHANNELS, make_edf
-from training.features import FEATURES, extract_features
+from backend.ml.features import FEATURES, extract_features
 from training.train_models import find_recordings, main
 
 
