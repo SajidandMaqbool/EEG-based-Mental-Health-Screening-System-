@@ -1,0 +1,4 @@
+# Only for US-34 (ResNet18): training, and servers with an approved CNN model
+-r requirements.txt
+torch==2.16.0
+torchvision==0.29.2
