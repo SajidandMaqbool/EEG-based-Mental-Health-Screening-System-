@@ -31,7 +31,12 @@ def recording_grids(path: str, per_recording: int) -> dict:
     """Images of evenly spaced clean sections. Only these sections are calculated, which saves memory."""
     signal_pipeline.preprocess_eeg_file(path, "recording")
     data, sfreq, names = load_clean(signal_pipeline.clean_file_path("recording"))
-    clean = keep_clean(split_epochs(data, sfreq))
+    epochs = split_epochs(data, sfreq)
+    try:
+        clean = keep_clean(epochs)
+    except ValueError as exc:
+        peaks = np.median(np.abs(epochs).max(axis=2), axis=0)  # Shows which channels are the problem
+        raise ValueError(f"{exc} Typical peaks: " + ", ".join(f"{n} {p:.0f} uV" for n, p in zip(names, peaks))) from exc
     clean = clean[np.unique(np.linspace(0, len(clean) - 1, min(per_recording, len(clean))).astype(int))]
     return {m: (build_grid(build(clean, sfreq), names)[..., 0] * 255).astype(np.uint8) for m, build in BUILDERS.items()}
 
@@ -142,6 +147,7 @@ def main(argv=None) -> dict:
     recordings, notes = find_recordings(args.folder)
     if recordings.empty:
         sys.exit("No files such as 'H S1 EC.edf' or 'MDD S1 EC.edf' were found in this folder.")
+    total = recordings.drop_duplicates("subject")["label"].value_counts()
     table, grids = make_grids(recordings, args.images, notes, args.out / "cnn_images")
     people = table.drop_duplicates("subject")["label"].value_counts() if len(table) else {}
     if min(people.get(0, 0), people.get(1, 0)) < 2 * args.folds:
@@ -152,7 +158,7 @@ def main(argv=None) -> dict:
     for method in METHODS:
         inputs[method] = body_output(grids.pop(method), pretrained)
         results[method] = evaluate(table, inputs[method], args.folds, pretrained, args.rounds, method.upper())
-    best = max(METHODS, key=lambda m: results[m]["balanced_accuracy"]["value"])
+    best = max(METHODS, key=lambda m: [results[m][k]["value"] for k in ("balanced_accuracy", "auc")])
     network, _ = train_head(inputs[best], table["label"].to_numpy(), pretrained, args.rounds)
 
     cnn.MODEL_DIR.mkdir(parents=True, exist_ok=True)
@@ -178,9 +184,11 @@ def main(argv=None) -> dict:
         "All recordings of a person are in one fold. Each value is given with its 95% interval.", "",
         "| Images | Accuracy | Balanced accuracy | Sensitivity (MDD) | Specificity (healthy) | AUC |", "| --- | --- | --- | --- | --- | --- |",
         *[f"| {m.upper()} | " + " | ".join(cell(k, v) for k, v in results[m].items()) + " |" for m in METHODS], "",
-        f"Saved model: **{best.upper()}**, because its balanced accuracy is higher. This choice used the same people as the table, "
+        f"Saved model: **{best.upper()}**, because its balanced accuracy is higher, or its AUC if that is equal. This choice used the same people as the table, "
         "so its score can be slightly too high. If the intervals overlap, the data does not show a clear winner.", "",
         "The application uses this model only after a person sets `approved` to `true` in `backend/ml/cnn_model/evaluation.json`.", "",
+        f"Used: {people[1]} of {total[1]} people with MDD and {people[0]} of {total[0]} healthy people. "
+        "If one group lost more people than the other, the result can be one-sided.", "",
         "## Files that were not used", "", *([f"- {n}" for n in notes] or ["None"]), "",
     ]
     args.out.mkdir(parents=True, exist_ok=True)

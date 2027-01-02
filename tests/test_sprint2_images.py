@@ -50,6 +50,17 @@ def test_tid31_only_clean_epochs():
         sp.build_images("stft", data * 100, FS)
 
 
+def test_tid31_noise_outside_the_grid_is_ignored(tmp_path, monkeypatch):
+    """The dataset has extra channels such as A2-A1. They must not reject a whole recording."""
+    from backend.preprocessing import signal_pipeline
+
+    monkeypatch.setattr(signal_pipeline, "PREPROCESSED_DIR", tmp_path)
+    (tmp_path / "a.edf").write_bytes(make_edf(channels=(*CHANNELS, "A2-A1", "23A-23R"), loud=(19, 20)))
+    signal_pipeline.preprocess_eeg_file(str(tmp_path / "a.edf"), "a")
+    data, sfreq, names = sp.load_clean(signal_pipeline.clean_file_path("a"))
+    assert names == sp.GRID_CHANNELS and sp.build_images("stft", data, sfreq)[1]["epochs_rejected"] == 0
+
+
 def test_tid31_created_after_upload_and_tid32_separate(doctor):
     record = upload(doctor, make_edf(seconds=60)).json()
     assert [n.rsplit("_", 1)[1] for n in saved_files(record)] == ["stft.npz"]  # Background job
