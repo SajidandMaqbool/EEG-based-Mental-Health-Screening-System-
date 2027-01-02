@@ -160,10 +160,13 @@ def test_cnn_training_run(tmp_path, monkeypatch):
     for g, group in enumerate(("H", "MDD")):
         for s in range(1, 5):
             (data / f"{group} S{s} EC.edf").write_bytes(recording(10 * g + s, 4 + 2 * g))
-    record = train_cnn.main([str(data), "--out", str(tmp_path / "out"), "--folds", "2", "--rounds", "1", "--images", "2", "--no-pretrained"])
+    run = [str(data), "--out", str(tmp_path / "out"), "--folds", "2", "--rounds", "1", "--images", "2", "--no-pretrained"]
+    record = train_cnn.main(run)
     assert set(record["comparison"]) == {"stft", "cwt"} and record["approved"] is False
     assert cnn.evaluation() is None  # Off until a person approves it
     path = cnn.MODEL_DIR / "evaluation.json"
     path.write_text(json.dumps({**record, "approved": True}))
     assert cnn.screen(lambda method: np.zeros((2, 224, 224, 3)))["available"] is True
     assert "| CWT |" in (tmp_path / "out" / "cnn_report.md").read_text()
+    monkeypatch.setattr(train_cnn, "recording_grids", lambda *_: pytest.fail("A finished recording was calculated again"))
+    assert train_cnn.main(run)["comparison"] == record["comparison"]  # A second run continues from the saved images

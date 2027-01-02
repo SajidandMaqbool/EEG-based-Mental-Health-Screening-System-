@@ -163,6 +163,7 @@ pip install -r requirements-cnn.txt
 python -m training.train_cnn "D:\path\to\the\EDF\folder"
 ```
 
+If the run stops, start it again: finished recordings are kept in `training/output/cnn_images/`.
 This compares STFT and CWT images on the same people and writes `training/output/cnn_report.md` and `backend/ml/cnn_model/`.
 Read the report first. The application shows "Model not available" until `approved` is set to `true` in `backend/ml/cnn_model/evaluation.json`.
 A server that uses the model also needs `requirements-cnn.txt`.

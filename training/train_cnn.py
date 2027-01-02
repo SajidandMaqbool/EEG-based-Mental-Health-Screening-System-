@@ -21,31 +21,47 @@ import torch
 from sklearn.model_selection import StratifiedGroupKFold
 
 from backend.ml import cnn
-from backend.ml.spectrograms import METHODS, build_grid, build_images, load_clean
+from backend.ml.artifacts import PIPELINE_VERSION
+from backend.ml.spectrograms import BUILDERS, METHODS, SETTINGS, build_grid, keep_clean, load_clean, split_epochs
 from backend.preprocessing import signal_pipeline
 from training.train_models import METRICS, SEED, find_recordings, per_subject, score
 
 
-def make_grids(recordings: pd.DataFrame, per_recording: int, notes: list[str]) -> tuple[pd.DataFrame, dict]:
-    """The same cleaning and images as in the application."""
+def recording_grids(path: str, per_recording: int) -> dict:
+    """Images of evenly spaced clean sections. Only these sections are calculated, which saves memory."""
+    signal_pipeline.preprocess_eeg_file(path, "recording")
+    data, sfreq, names = load_clean(signal_pipeline.clean_file_path("recording"))
+    clean = keep_clean(split_epochs(data, sfreq))
+    clean = clean[np.unique(np.linspace(0, len(clean) - 1, min(per_recording, len(clean))).astype(int))]
+    return {m: (build_grid(build(clean, sfreq), names)[..., 0] * 255).astype(np.uint8) for m, build in BUILDERS.items()}
+
+
+def make_grids(recordings: pd.DataFrame, per_recording: int, notes: list[str], saved: Path) -> tuple[pd.DataFrame, dict]:
+    """The same cleaning and images as in the application. Finished recordings are kept in the
+    folder saved, so an interrupted run continues where it stopped."""
     rows, grids = [], {m: [] for m in METHODS}
+    saved.mkdir(parents=True, exist_ok=True)
+    settings = json.dumps([PIPELINE_VERSION, SETTINGS, per_recording], sort_keys=True)
     with tempfile.TemporaryDirectory() as folder:
         original, signal_pipeline.PREPROCESSED_DIR = signal_pipeline.PREPROCESSED_DIR, Path(folder)
         try:
             for i, row in enumerate(recordings.to_dict("records"), 1):
                 print(f"\r[{i}/{len(recordings)}] {row['file']:<30}", end="", flush=True)
-                try:
-                    signal_pipeline.preprocess_eeg_file(row["path"], "recording")
-                    data, sfreq, names = load_clean(signal_pipeline.clean_file_path("recording"))
-                    made = {m: build_grid(build_images(m, data, sfreq)[0], names) for m in METHODS}
-                except ValueError as exc:
-                    notes.append(f"{row['file']}: {exc}, not used")
-                    continue
-                count = len(made["stft"])
-                pick = np.unique(np.linspace(0, count - 1, min(per_recording, count)).astype(int))
-                for m in METHODS:
-                    grids[m].append((made[m][pick, :, :, 0] * 255).astype(np.uint8))
-                rows += [{k: row[k] for k in ("file", "subject", "label")}] * len(pick)
+                key = hashlib.sha256(settings.encode() + Path(row["path"]).read_bytes()).hexdigest()[:24]
+                file = saved / f"{key}.npz"
+                if not file.exists():
+                    try:
+                        made = recording_grids(row["path"], per_recording)
+                    except ValueError as exc:
+                        notes.append(f"{row['file']}: {exc}, not used")
+                        continue
+                    part = saved / "part.npz"
+                    np.savez_compressed(part, **made)
+                    part.replace(file)  # A file with its final name is always complete
+                with np.load(file) as made:
+                    for m in METHODS:
+                        grids[m].append(made[m])
+                rows += [{k: row[k] for k in ("file", "subject", "label")}] * len(grids["stft"][-1])
         finally:
             signal_pipeline.PREPROCESSED_DIR = original
     print()
@@ -59,8 +75,8 @@ def body_output(grids: np.ndarray, pretrained: bool) -> torch.Tensor:
     body = torch.nn.Sequential(*list(network.children())[:-3])
     parts = []
     with torch.inference_mode():
-        for i in range(0, len(grids), 32):
-            part = np.repeat(grids[i : i + 32, ..., None] / 255, 3, axis=-1)
+        for i in range(0, len(grids), 16):
+            part = np.repeat(grids[i : i + 16, ..., None] / np.float32(255), 3, axis=-1)
             parts.append(body(cnn.to_tensor(part)).half())
     return torch.cat(parts)
 
@@ -126,7 +142,7 @@ def main(argv=None) -> dict:
     recordings, notes = find_recordings(args.folder)
     if recordings.empty:
         sys.exit("No files such as 'H S1 EC.edf' or 'MDD S1 EC.edf' were found in this folder.")
-    table, grids = make_grids(recordings, args.images, notes)
+    table, grids = make_grids(recordings, args.images, notes, args.out / "cnn_images")
     people = table.drop_duplicates("subject")["label"].value_counts() if len(table) else {}
     if min(people.get(0, 0), people.get(1, 0)) < 2 * args.folds:
         sys.exit(f"At least {2 * args.folds} people are needed in each group.")
@@ -134,7 +150,7 @@ def main(argv=None) -> dict:
 
     pretrained, inputs, results = not args.no_pretrained, {}, {}
     for method in METHODS:
-        inputs[method] = body_output(grids[method], pretrained)
+        inputs[method] = body_output(grids.pop(method), pretrained)
         results[method] = evaluate(table, inputs[method], args.folds, pretrained, args.rounds, method.upper())
     best = max(METHODS, key=lambda m: results[m]["balanced_accuracy"]["value"])
     network, _ = train_head(inputs[best], table["label"].to_numpy(), pretrained, args.rounds)

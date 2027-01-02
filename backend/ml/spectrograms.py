@@ -62,11 +62,14 @@ def _scale(power: np.ndarray) -> np.ndarray:
 def build_stft(epochs: np.ndarray, sfreq: float) -> np.ndarray:
     """US-31: Short-Time Fourier Transform."""
     window = int(SETTINGS["stft"]["window_seconds"] * sfreq)
-    freqs, _, values = stft(
-        epochs, sfreq, window=SETTINGS["stft"]["window"], nperseg=window, noverlap=int(window * SETTINGS["stft"]["overlap"])
-    )
     low, high = SETTINGS["frequency_hz"]
-    return _scale(np.abs(values[:, :, (freqs >= low) & (freqs <= high)]) ** 2)
+    power = []
+    for epoch in epochs:  # One at a time keeps memory low for long recordings
+        freqs, _, values = stft(
+            epoch, sfreq, window=SETTINGS["stft"]["window"], nperseg=window, noverlap=int(window * SETTINGS["stft"]["overlap"])
+        )
+        power.append(np.abs(values[:, (freqs >= low) & (freqs <= high)]) ** 2)
+    return _scale(np.array(power))
 
 
 def build_cwt(epochs: np.ndarray, sfreq: float) -> np.ndarray:
@@ -76,7 +79,7 @@ def build_cwt(epochs: np.ndarray, sfreq: float) -> np.ndarray:
     step = SETTINGS["cwt"]["time_step_samples"]
     power = [
         mne.time_frequency.tfr_array_morlet(e[None], sfreq, freqs, n_cycles=cycles, output="power", decim=step, verbose=False)[0]
-        for e in epochs  # One at a time keeps memory low for long recordings
+        for e in epochs
     ]
     return _scale(np.array(power))
 
@@ -86,11 +89,14 @@ def frequencies() -> np.ndarray:
     return np.arange(low, high + step / 2, step)
 
 
+BUILDERS = {"stft": build_stft, "cwt": build_cwt}
+
+
 def build_images(method: str, data: np.ndarray, sfreq: float) -> tuple[np.ndarray, dict]:
     """Returns the images and a record of how they were made."""
     epochs = split_epochs(data, sfreq)
     clean = keep_clean(epochs)
-    images = {"stft": build_stft, "cwt": build_cwt}[method](clean, sfreq)
+    images = BUILDERS[method](clean, sfreq)
     return images, {
         "method": method, **SETTINGS[method],
         **{k: v for k, v in SETTINGS.items() if k not in METHODS},
