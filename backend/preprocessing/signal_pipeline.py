@@ -9,6 +9,7 @@ PREPROCESSED_DIR = Path("uploads/eeg_preprocessed")
 PREPROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 
 TARGET_SFREQ = 256.0
+PIPELINE_VERSION = "1"  # Raise it when the cleaning changes, so that saved images are made again
 REFERENCE_SUFFIXES = {"REF", "LE", "RE", "AR", "AVG", "A1", "A2", "M1", "M2"}
 FLAT_VARIANCE_UV2 = 0.01  # Below 0.1 µV RMS a channel carries no EEG
 
