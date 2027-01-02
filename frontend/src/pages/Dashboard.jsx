@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import SignalPreprocessingPanel from "../components/SignalPreprocessingPanel";
 import MLPredictionPanel from "../components/MLPredictionPanel";
+import EEGImagesPanel from "../components/EEGImagesPanel";
 import DataRetentionPanel from "../components/DataRetentionPanel";
 import {
   AnalyticsPanel,
@@ -1776,6 +1777,7 @@ function Dashboard() {
             />
             <div style={{ marginTop: "20px" }}>
               <MLPredictionPanel key={selectedRecordId} recordId={selectedRecordId} />
+              <EEGImagesPanel key={`images-${selectedRecordId}`} recordId={selectedRecordId} />
             </div>
           </div>
         )}

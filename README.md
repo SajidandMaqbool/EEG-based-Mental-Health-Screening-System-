@@ -153,6 +153,17 @@ python -m training.train_models "D:\path\to\the\EDF\folder"
 It trains XGBoost and SVM on eyes-closed and eyes-open recordings and writes the models and `report.md` to `training/output/`.
 Repeated recordings are removed, and all recordings of a person stay in the same fold. Never commit the EEG files.
 
+### ResNet18 on EEG images (US-34)
+
+```bash
+pip install -r requirements-cnn.txt
+python -m training.train_cnn "D:\path\to\the\EDF\folder"
+```
+
+This compares STFT and CWT images on the same people and writes `training/output/cnn_report.md` and `backend/ml/cnn_model/`.
+Read the report first. The application shows "Model not available" until `approved` is set to `true` in `backend/ml/cnn_model/evaluation.json`.
+A server that uses the model also needs `requirements-cnn.txt`.
+
 ## Deploy to AWS
 
 See [deploy/README.md](deploy/README.md). One EC2 server runs the Docker Compose stack; files and daily backups go to an encrypted S3 bucket.
