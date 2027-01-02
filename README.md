@@ -142,6 +142,17 @@ npm install && npm run dev
 - Existing databases are upgraded at startup. To clean EEG files uploaded before header anonymization existed, run `python -m backend.preprocessing.anonymizer` once.
 - Tests: `pip install -r requirements-dev.txt && python -m pytest`
 
+## Train the Models
+
+Download "MDD Patients and Healthy Controls EEG Data" (https://doi.org/10.6084/m9.figshare.4244171) and run:
+
+```bash
+python -m training.train_models "D:\path\to\the\EDF\folder"
+```
+
+It trains XGBoost and SVM on eyes-closed and eyes-open recordings and writes the models and `report.md` to `training/output/`.
+Repeated recordings are removed, and all recordings of a person stay in the same fold. Never commit the EEG files.
+
 ## Deploy to AWS
 
 See [deploy/README.md](deploy/README.md). One EC2 server runs the Docker Compose stack; files and daily backups go to an encrypted S3 bucket.
