@@ -22,6 +22,7 @@ from backend.auth.security import get_current_user
 from backend.database import SessionLocal, get_db
 from backend.models import AuditLog, EEGRecord, SubjectProfile, User
 from backend.governance.report_settings import report_stamp
+from backend.ml.artifacts import delete_artifacts, get_images
 from backend.ml.screening import output_path, run_preprocessing, run_screening, save_screening
 from backend.preprocessing.anonymizer import anonymize_eeg_header
 from backend.preprocessing.eeg_validator import validate_eeg_file
@@ -151,6 +152,11 @@ def run_eeg_preprocessing_job(record_id: int, file_path_str: str) -> None:
         if Path(file_path_str).suffix.lower() in {".edf", ".bdf"}:
             record.preprocessing_report = run_preprocessing(record)
             save_screening(record, {**run_screening(record), **report_stamp(db)})
+            try:
+                get_images(Path(file_path_str), output_path(record), "stft")  # US-31, saved for later
+            except Exception:
+                # The images are made again on request; the screening itself is complete
+                logger.exception("EEG images failed for record %s", record_id)
         record.processing_status = "completed"
         record.processing_error = None
         db.commit()
@@ -575,6 +581,7 @@ def permanently_delete_subject_records(
         stored_file = EEG_UPLOAD_DIR / Path(rec.sanitized_filename).name
         storage.delete(stored_file)
         storage.delete(output_path(rec))
+        delete_artifacts(Path(rec.sanitized_filename).stem)
         db.delete(rec)
 
     db.delete(profile)
