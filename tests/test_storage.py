@@ -31,7 +31,7 @@ def keys(s3):
 def test_eeg_files_are_encrypted_restored_and_deleted(bucket, admin, doctor):
     record = upload(doctor, make_edf()).json()
     stored = keys(bucket)
-    assert len(stored) == 2  # Anonymised original and cleaned signal
+    assert len(stored) == 3  # Anonymised original, cleaned signal and STFT images
     for key in stored:
         head = bucket.head_object(Bucket="test-bucket", Key=key)
         assert head["ServerSideEncryption"] == "AES256"
