@@ -9,6 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from backend import storage
 from backend.access import (
     get_record_or_404,
     get_subject_or_404,
@@ -253,6 +254,7 @@ async def _queue_single_eeg_upload(
 
     # US-06: remove personal data before the record is created
     anonymize_eeg_header(file_path)
+    storage.save(file_path)
 
     record = EEGRecord(
         subject_id=clean_subject_id,
@@ -571,9 +573,8 @@ def permanently_delete_subject_records(
     linked_records = db.query(EEGRecord).filter(EEGRecord.subject_id == clean_code).all()
     for rec in linked_records:
         stored_file = EEG_UPLOAD_DIR / Path(rec.sanitized_filename).name
-        if stored_file.exists() and stored_file.is_file():
-            stored_file.unlink()
-        output_path(rec).unlink(missing_ok=True)
+        storage.delete(stored_file)
+        storage.delete(output_path(rec))
         db.delete(rec)
 
     db.delete(profile)

@@ -1,0 +1,48 @@
+# Production stack. On AWS, run deploy/setup.sh, which writes .env and starts this.
+name: mindpulse
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mindpulse
+      POSTGRES_USER: mindpulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/setup.sh first}
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mindpulse"]
+      interval: 5s
+      retries: 20
+
+  backend:
+    build: { context: ., dockerfile: deploy/backend.Dockerfile }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg://mindpulse:${POSTGRES_PASSWORD}@db:5432/mindpulse
+    volumes: [files:/data]
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/')"]
+      interval: 10s
+      start_period: 90s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/web.Dockerfile
+      args: { VITE_GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}" }
+    restart: unless-stopped
+    environment: { SITE_ADDRESS: "${SITE_ADDRESS:-localhost}" }
+    ports: ["80:80", "443:443"]
+    volumes: [caddy:/data]
+    depends_on:
+      backend: { condition: service_healthy }
+
+volumes:
+  db:
+  files:
+  caddy:

@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
+from backend import storage
 from backend.ml.predictor import predict_eeg_file
 from backend.models import EEGRecord
 from backend.preprocessing.signal_pipeline import clean_file_path, preprocess_eeg_file
@@ -28,7 +29,9 @@ def output_path(record: EEGRecord) -> Path:
 
 
 def run_preprocessing(record: EEGRecord) -> dict:
-    return preprocess_eeg_file(str(source_path(record)), Path(record.sanitized_filename).stem)
+    report = preprocess_eeg_file(str(source_path(record)), Path(record.sanitized_filename).stem)
+    storage.save(output_path(record))
+    return report
 
 
 def run_screening(record: EEGRecord) -> dict:

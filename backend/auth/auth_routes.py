@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 
+from backend import storage
 from backend.config import ADMIN_EMAILS, IS_PRODUCTION
 from backend.database import get_db
 from backend.models import AuditLog, Notification, User
@@ -180,6 +181,7 @@ def save_credential(upload: UploadFile, user_id: int, kind: str, pmdc_number: st
 
     path = LICENSE_DIR / f"{kind}_user_{user_id}_{secrets.token_hex(8)}{ext}"
     path.write_bytes(contents)
+    storage.save(path)
     return str(path)
 
 
@@ -512,7 +514,7 @@ def view_user_license(
     """US-03: lets the admin open the submitted credentials. Every view is logged."""
     target = db.query(User).filter(User.id == user_id).first()
     path = getattr(target, f"{doc}_file_path", None) if target else None
-    if not path or not os.path.exists(path):
+    if not path or not storage.ensure_local(path):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No {doc} document found for this user.")
     add_audit(db, admin.email, "LICENSE_VIEWED", f"Viewed {doc} of {target.email}")
     db.commit()
